@@ -159,17 +159,22 @@ namespace ElectionAtlas.Model.Precincts
                     }
                 }
 
-                // Oversized units first: each one is a precinct. Then the pieces the rest falls into.
-                var oversized = new List<int>();
-                var excluded = new bool[n];
-                for (int i = 0; i < n; i++) if (m_Voters[i] > m_Cap) { oversized.Add(i); excluded[i] = true; }
-                var pieces = Pieces(excluded);
-                m_Stats.Pieces = pieces.Count;
-
-                var pieceK = new int[pieces.Count];
-                var pieceVoters = new long[pieces.Count];
-                for (int attempt = 0; attempt < 2; attempt++)
+                // Oversized units first: each one is a precinct. Then the pieces the rest falls into. When the district would
+                // need more precincts than its limit, the cap rises and both are worked out again, so no unit under the
+                // final cap is left standing alone as an "oversized" precinct.
+                List<int> oversized;
+                List<List<int>> pieces;
+                int[] pieceK;
+                long[] pieceVoters;
+                for (int attempt = 0; ; attempt++)
                 {
+                    oversized = new List<int>();
+                    var excluded = new bool[n];
+                    for (int i = 0; i < n; i++) if (m_Voters[i] > m_Cap) { oversized.Add(i); excluded[i] = true; }
+                    pieces = Pieces(excluded);
+                    pieceK = new int[pieces.Count];
+                    pieceVoters = new long[pieces.Count];
+
                     int precinctsNeeded = oversized.Count;
                     long target = Math.Max(1, (long)m_Cap * targetPercent / 100);
                     for (int p = 0; p < pieces.Count; p++)
@@ -185,9 +190,10 @@ namespace ElectionAtlas.Model.Precincts
                     long perPrecinct = (long)limit * targetPercent;
                     int cap = (int)Math.Max(m_Cap, (voters * 100 + perPrecinct - 1) / perPrecinct + 1);
                     m_Log.Add($"[plan] {Name}: {precinctsNeeded} precincts needed; cap raised from {m_Cap} to {cap} toward the target of {limit}");
-                    m_Min = (int)((long)m_Min * cap / m_Cap);
                     m_Cap = cap;
+                    m_Min = ps.MinimumForCap(cap);
                 }
+                m_Stats.Pieces = pieces.Count;
                 m_Stats.Cap = m_Cap;
                 m_Stats.Minimum = m_Min;
 

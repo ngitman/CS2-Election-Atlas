@@ -68,7 +68,8 @@ namespace ElectionAtlas.Model.Precincts
             return (int)Math.Max(Cap, scaledCap);
         }
 
-        public int MinimumForCap(int cap) => MinimumOverride > 0 ? MinimumOverride : (int)((long)Minimum * cap / Cap);
+        /// <summary>The minimum for a raised cap: the same share of the cap as the size's (or override's) own minimum.</summary>
+        public int MinimumForCap(int cap) => (int)((long)Minimum * cap / Cap);
     }
 
     public struct Precinct

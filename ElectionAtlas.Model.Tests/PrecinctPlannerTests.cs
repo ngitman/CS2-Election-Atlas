@@ -148,6 +148,30 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
+        public void RaisingTheCapForThePrecinctLimitReconsidersOversizedUnits()
+        {
+            // 1,440 voters in houses and a 300-voter tower, cap 200, at most 4 precincts: the cap must rise to about 545,
+            // and the tower then fits in an ordinary precinct instead of standing alone as an oversized one.
+            var b = new PrecinctInputBuilder();
+            int d = b.District("D", -50, -50, 400, 400);
+            Grid(b, 4, 4, 100);
+            var sofar = b.Build();
+            HomesAlongEveryEdge(b, sofar, 3, 10, (x, z) => d);
+            b.Home(0, 0.5, 50, 9, d, 300);
+            var graph = BlockGraph.Build(b.Build(), BlockSettings.ForCap(200));
+            foreach (var mode in Modes)
+            {
+                var settings = new PlanSettings { Mode = mode, CapOverride = 200, MinimumOverride = 50, MaxPrecinctsPerDistrict = 4 };
+                var plan = PrecinctPlanner.Plan(graph, settings, 1);
+                var stats = plan.Districts.Single();
+                Assert.True(stats.Cap > 330, $"cap {stats.Cap}");
+                Assert.Equal(stats.Cap / 4, stats.Minimum);
+                Assert.DoesNotContain(plan.Precincts, p => p.Oversized);
+                Assert.True(plan.Precincts.Length <= 4);
+            }
+        }
+
+        [Fact]
         public void APieceTooSmallForAPrecinctBecomesAFlaggedExclave()
         {
             var (graph, settings) = Fixtures["highway through the district"]();
