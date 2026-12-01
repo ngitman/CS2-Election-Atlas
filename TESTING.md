@@ -58,6 +58,24 @@ Core checks only. Use a Debug build and a named test copy with a City Hall and a
 
 If a step fails, send the step number, what you saw (a screenshot of the bottom-right corner helps), the election number, and that step's `[election day]` lines.
 
+## Precinct export and road fingerprint
+
+Use a Debug build and a test copy of New Roxbury. The exports go to `ModsData\ElectionAtlas\dev` under the game's user data folder.
+
+1. Open the Elections panel, then **Developer tools → Diagnostics**. Click **Road fingerprint** and note the hash. Wait one minute with the simulation running and make no road or rail edits. Click **Road fingerprint** again. It should show the same hash and report **unchanged since the last check**.
+2. Pause the city, then choose **Export precinct inputs** and note the filename. Using the roads tool, upgrade a segment to a road type with a different width or add a short road. **Road fingerprint** should report **CHANGED** once, then **unchanged** on an immediate repeat. Export a second file. The hash in each export should match the one shown for its road layout.
+3. Load Test City. The first **Road fingerprint** there should say **first check**. Export once to confirm that reading another save still works.
+
+Keep the `[precincts] road fingerprint` and `[precincts] exported` lines from `Logs\ElectionAtlas.Mod.log` so the Lab can compare the exports and timings.
+
+To check the Lab without starting the game, run its synthetic city:
+
+```powershell
+dotnet run --project ElectionAtlas.Lab -- precincts --sample --mode random --size Medium --district-fill yes --out dist/precinct-sample
+```
+
+The report checks precinct party totals against the parent districts. Open the two results SVGs in `dist/precinct-sample` to compare mapped blocks and lots with the additional district-edge fill. The Lab also accepts a local `.eapi` export in place of `--sample`.
+
 ## Release checks
 
 1. **Load the test copy with the mod disabled.** Close the game and move `Mods\ElectionAtlas` out of the game's user data folder, then load a save written by the mod. Check that the city opens and plays through a month. `Player.log` should contain one `Not serializable type: ElectionAtlas.Systems.ElectionStoreSystem` line and no exceptions. A Release build restores the mod folder.

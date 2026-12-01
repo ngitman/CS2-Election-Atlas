@@ -26,6 +26,28 @@ namespace ElectionAtlas.Model
             ulong seed,
             GovernmentCondition condition = default,
             int outsideDistrict = -1)
+            => RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, false, out _);
+
+        /// <summary>Runs the same election and retains the district group rates for precinct allocation.</summary>
+        public static ElectionWithRates RunElectionWithRates(
+            GroupTable table,
+            IReadOnlyList<Party> parties,
+            string incumbentId,
+            GoverningRule rule,
+            TurnoutPreset preset,
+            ModelConfig cfg,
+            ulong seed,
+            GovernmentCondition condition = default,
+            int outsideDistrict = -1)
+        {
+            RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, true, out var election);
+            return election;
+        }
+
+        private static ElectionResult RunElectionCore(
+            GroupTable table, IReadOnlyList<Party> parties, string incumbentId, GoverningRule rule, TurnoutPreset preset,
+            ModelConfig cfg, ulong seed, GovernmentCondition condition, int outsideDistrict, bool retainRates,
+            out ElectionWithRates election)
         {
             ValidateInputs(table, parties, cfg);
             int partyCount = parties.Count;
@@ -44,13 +66,22 @@ namespace ElectionAtlas.Model
             var shares = new float[partyCount];
 
             var groups = table.Groups;
+            var groupTurnout = retainRates ? new float[groups.Count] : null;
+            var groupShares = retainRates ? new float[checked(groups.Count * partyCount)] : null;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
                 eligible[g.District] += g.Count;
 
-                double voters = g.Count * (double)curve.Turnout(g);
+                float turnout = curve.Turnout(g);
+                double voters = g.Count * (double)turnout;
                 VoteModel.Shares(LeanModel.Lean(g, cfg.Lean), g.AvgHappiness, parties, incumbent, cfg, shares, incumbentPenalty);
+
+                if (retainRates)
+                {
+                    groupTurnout[i] = turnout;
+                    Array.Copy(shares, 0, groupShares, i * partyCount, partyCount);
+                }
 
                 int row = g.District * partyCount;
                 for (int p = 0; p < partyCount; p++)
@@ -95,7 +126,7 @@ namespace ElectionAtlas.Model
             for (int p = 0; p < partyCount; p++)
                 cityShares[p] = cityTotal > 0 ? (float)((double)cityVotes[p] / cityTotal) : 0f;
 
-            return new ElectionResult
+            var result = new ElectionResult
             {
                 PartyIds = CopyIds(parties),
                 Eligible = cityEligible,
@@ -110,6 +141,8 @@ namespace ElectionAtlas.Model
                 Districts = districts,
                 Seed = seed,
             };
+            election = retainRates ? new ElectionWithRates(result, table, outsideDistrict, groupTurnout, groupShares) : null;
+            return result;
         }
 
         /// <summary>
