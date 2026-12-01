@@ -75,6 +75,8 @@ export const DevWindow = ({ replay, onClose }: { replay: boolean; onClose: () =>
                 <Cmd label="Spike report" command="devSpikeReport" />
                 <Cmd label="Export city CSV" command="devExportCity" />
                 <Cmd label="Benchmark readers" command="devBenchmark" />
+                <Cmd label="Export precinct inputs" command="devExportPrecincts" />
+                <Cmd label="Road fingerprint" command="devRoadFingerprint" />
               </Group>
             </>
           ) : null}

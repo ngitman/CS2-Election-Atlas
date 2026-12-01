@@ -85,6 +85,12 @@ namespace ElectionAtlas.Systems
             public NativeList<Member> Voters;
             public NativeArray<int> Stats;
 
+#if DEV_TOOLS
+            // Each household's home building, in household order.
+            public bool RecordHomes;
+            public NativeList<Entity> HomeBuilding;
+#endif
+
             // Land use per district index: households, sum of homes-per-lot-cell, jobs by sector (x3).
             public NativeArray<int> LandHouseholds;
             public NativeArray<float> LandDensity;
@@ -108,6 +114,9 @@ namespace ElectionAtlas.Systems
                     if (CurrentDistricts.TryGetComponent(renter.m_Property, out var current) && DistrictIndex.TryGetValue(current.m_District, out int d))
                         district = d;
                     HouseholdDistrict.Add(district);
+#if DEV_TOOLS
+                    if (RecordHomes) HomeBuilding.Add(renter.m_Property);
+#endif
                     LandHouseholds[district]++;
                     LandDensity[district] += HomesPerCell(renter.m_Property);
 
@@ -187,6 +196,12 @@ namespace ElectionAtlas.Systems
             public NativeArray<long> Happiness;
             public NativeArray<bool> RanInBurst;
 
+#if DEV_TOOLS
+            // Each voter's group key.
+            public bool RecordKeys;
+            public NativeArray<int> VoterKey;
+#endif
+
             public void Execute()
             {
                 RanInBurst[0] = true;
@@ -204,6 +219,9 @@ namespace ElectionAtlas.Systems
                     int key = GroupKey.Encode(HouseholdDistrict[m.Household], (AgeBand)m.Age, m.Education, band, (JobSector)m.Job);
                     Counts[key]++;
                     Happiness[key] += m.Happiness;
+#if DEV_TOOLS
+                    if (RecordKeys) VoterKey[i] = key;
+#endif
                 }
             }
 
@@ -226,6 +244,9 @@ namespace ElectionAtlas.Systems
         private NativeList<int> m_Wealth;
         private NativeList<int> m_HouseholdDistrict;
         private NativeList<Member> m_Voters;
+#if DEV_TOOLS
+        private NativeList<Entity> m_HomeBuilding;
+#endif
         private NativeArray<int> m_Stats;
         private NativeParallelHashMap<Entity, int> m_DistrictIndex;
         private NativeArray<int> m_LandHouseholds;
@@ -264,6 +285,9 @@ namespace ElectionAtlas.Systems
             m_Wealth = new NativeList<int>(1024, Allocator.Persistent);
             m_HouseholdDistrict = new NativeList<int>(1024, Allocator.Persistent);
             m_Voters = new NativeList<Member>(4096, Allocator.Persistent);
+#if DEV_TOOLS
+            m_HomeBuilding = new NativeList<Entity>(0, Allocator.Persistent);
+#endif
             m_Stats = new NativeArray<int>(kStatCount, Allocator.Persistent);
             m_DistrictIndex = new NativeParallelHashMap<Entity, int>(64, Allocator.Persistent);
         }
@@ -283,6 +307,25 @@ namespace ElectionAtlas.Systems
         /// <summary>Land use per district from the last finished read, same order as its districts.</summary>
         public DistrictLandUse[] LandUse { get; private set; } = Array.Empty<DistrictLandUse>();
 
+#if DEV_TOOLS
+        /// <summary>Where each household lives and each voter's group, kept only by a reader that sets
+        /// <see cref="RecordHomes"/> (the dev precinct export). The census never does.</summary>
+        public sealed class HomeRecords
+        {
+            public Entity[] HouseholdHome = Array.Empty<Entity>();
+            public int[] HouseholdDistrict = Array.Empty<int>();
+            public int[] VoterHousehold = Array.Empty<int>();
+            public int[] VoterKey = Array.Empty<int>();
+            public byte[] VoterHappiness = Array.Empty<byte>();
+        }
+
+        /// <summary>Record homes and voter keys on the next reads (dev precinct export only).</summary>
+        public bool RecordHomes { get; set; }
+
+        /// <summary>The last finished read's homes, when <see cref="RecordHomes"/> was on; otherwise null.</summary>
+        public HomeRecords Homes { get; private set; }
+#endif
+
         /// <summary>Snapshots the households and districts and clears the buffers. Then schedule steps, then finish.</summary>
         public void Begin()
         {
@@ -292,6 +335,10 @@ namespace ElectionAtlas.Systems
             m_Wealth.Clear();
             m_HouseholdDistrict.Clear();
             m_Voters.Clear();
+#if DEV_TOOLS
+            m_HomeBuilding.Clear();
+            Homes = null;
+#endif
             for (int i = 0; i < kStatCount; i++) m_Stats[i] = 0;
 
             // District names come from the (managed) NameSystem, so they're read here; districts are few.
@@ -346,6 +393,10 @@ namespace ElectionAtlas.Systems
             var happiness = new NativeArray<long>(counts.Length, Allocator.TempJob);
             var sorted = new NativeArray<int>(m_Wealth.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var ranInBurst = new NativeArray<bool>(1, Allocator.TempJob);
+#if DEV_TOOLS
+            bool record = RecordHomes && m_HomeBuilding.Length == m_Wealth.Length;
+            var voterKey = new NativeArray<int>(record ? Math.Max(1, m_Voters.Length) : 1, Allocator.TempJob);
+#endif
             try
             {
                 new AggregateJob
@@ -357,7 +408,33 @@ namespace ElectionAtlas.Systems
                     Counts = counts,
                     Happiness = happiness,
                     RanInBurst = ranInBurst,
+#if DEV_TOOLS
+                    RecordKeys = record,
+                    VoterKey = voterKey,
+#endif
                 }.Run();
+
+#if DEV_TOOLS
+                if (record)
+                {
+                    var homes = new HomeRecords
+                    {
+                        HouseholdHome = m_HomeBuilding.AsArray().ToArray(),
+                        HouseholdDistrict = m_HouseholdDistrict.AsArray().ToArray(),
+                        VoterHousehold = new int[m_Voters.Length],
+                        VoterKey = new int[m_Voters.Length],
+                        VoterHappiness = new byte[m_Voters.Length],
+                    };
+                    for (int i = 0; i < m_Voters.Length; i++)
+                    {
+                        var member = m_Voters[i];
+                        homes.VoterHousehold[i] = member.Household;
+                        homes.VoterKey[i] = voterKey[i];
+                        homes.VoterHappiness[i] = member.Happiness;
+                    }
+                    Homes = homes;
+                }
+#endif
 
                 LastReadUsedBurst = ranInBurst[0];
                 Stats.Households = m_Wealth.Length;
@@ -392,6 +469,9 @@ namespace ElectionAtlas.Systems
                 happiness.Dispose();
                 sorted.Dispose();
                 ranInBurst.Dispose();
+#if DEV_TOOLS
+                voterKey.Dispose();
+#endif
                 DisposeSnapshot();
                 DisposeLand();
             }
@@ -433,6 +513,9 @@ namespace ElectionAtlas.Systems
             m_Wealth.Dispose();
             m_HouseholdDistrict.Dispose();
             m_Voters.Dispose();
+#if DEV_TOOLS
+            m_HomeBuilding.Dispose();
+#endif
             m_Stats.Dispose();
             m_DistrictIndex.Dispose();
         }
@@ -476,6 +559,10 @@ namespace ElectionAtlas.Systems
                 HouseholdDistrict = m_HouseholdDistrict,
                 Voters = m_Voters,
                 Stats = m_Stats,
+#if DEV_TOOLS
+                RecordHomes = RecordHomes,
+                HomeBuilding = m_HomeBuilding,
+#endif
                 LandHouseholds = m_LandHouseholds,
                 LandDensity = m_LandDensity,
                 LandJobs = m_LandJobs,

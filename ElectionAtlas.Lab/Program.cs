@@ -60,8 +60,13 @@ namespace ElectionAtlas.Lab
             if (args.Length == 0 || args[0] == "-h" || args[0] == "--help")
             {
                 Console.WriteLine(Usage);
+                Console.WriteLine();
+                Console.WriteLine(PrecinctLab.Usage);
                 return args.Length == 0 ? 1 : 0;
             }
+
+            if (args[0] == "precincts")
+                return PrecinctLab.Run(args.Skip(1).ToArray());
 
             if (args[0] == "--sample")
             {

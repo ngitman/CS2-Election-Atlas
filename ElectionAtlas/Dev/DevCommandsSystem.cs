@@ -30,6 +30,7 @@ namespace ElectionAtlas.Dev
         private ElectionsUISystem m_ElectionUI;
         private TimeSystem m_TimeSystem;
         private VoterReader m_Reader; // its own instance: never the one the census is using
+        private PrecinctExport m_PrecinctExport;
 
         private ValueBinding<string> m_Status;
 
@@ -41,6 +42,7 @@ namespace ElectionAtlas.Dev
             m_ElectionUI = World.GetOrCreateSystemManaged<ElectionsUISystem>();
             m_TimeSystem = World.GetOrCreateSystemManaged<TimeSystem>();
             m_Reader = new VoterReader(this);
+            m_PrecinctExport = new PrecinctExport(this);
 
             AddBinding(new ValueBinding<bool>(kGroup, "devTools", true));
             AddBinding(m_Status = new ValueBinding<string>(kGroup, "devStatus", "Developer tools ready."));
@@ -53,6 +55,8 @@ namespace ElectionAtlas.Dev
             AddBinding(new TriggerBinding(kGroup, "devSpikeReport", () => Run("spike report", SpikeReport)));
             AddBinding(new TriggerBinding(kGroup, "devExportCity", () => Run("export city", ExportCity)));
             AddBinding(new TriggerBinding(kGroup, "devBenchmark", () => Run("benchmark readers", BenchmarkReaders)));
+            AddBinding(new TriggerBinding(kGroup, "devExportPrecincts", () => Run("export precinct inputs", ExportPrecincts)));
+            AddBinding(new TriggerBinding(kGroup, "devRoadFingerprint", () => Run("check road fingerprint", m_PrecinctExport.CheckFingerprint)));
             AddBinding(new TriggerBinding<string>(kGroup, "devSetGovernment", s => Run("set government", () => SetGovernment(s))));
             AddBinding(new TriggerBinding(kGroup, "devWatchLatest", () => Run("watch latest election", m_ElectionUI.DevWatchLatest)));
             AddBinding(new TriggerBinding(kGroup, "devWatchCityClock", () => Run("watch by city clock", m_ElectionUI.DevWatchCityClock)));
@@ -74,6 +78,7 @@ namespace ElectionAtlas.Dev
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            m_PrecinctExport.ResetFingerprint();
             m_Status.Update("Developer tools ready.");
         }
 
@@ -104,6 +109,15 @@ namespace ElectionAtlas.Dev
 
             Mod.Log.Info($"[dev] exported {table.Groups.Count} voter groups to {path}");
             return $"Exported {table.TotalVoters:N0} voters in {table.Groups.Count:N0} groups to\n{path}";
+        }
+
+        /// <summary>The precinct experiment's input file (PRECINCTS.md phase 2), for the Lab's precincts command.</summary>
+        private string ExportPrecincts()
+        {
+            string dir = Path.Combine(Application.persistentDataPath, "ModsData", Mod.Id, "dev");
+            int month = Math.Min(11, Math.Max(0, (int)Math.Floor(m_TimeSystem.normalizedDate * 12f)));
+            string source = $"game date {m_TimeSystem.year}-{month + 1:00}, exported {DateTime.Now:yyyy-MM-dd HH:mm}";
+            return m_PrecinctExport.Export(m_Reader, m_Elections.CityName, source, dir);
         }
 
         /// <summary>
