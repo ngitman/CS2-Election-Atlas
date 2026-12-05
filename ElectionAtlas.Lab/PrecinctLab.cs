@@ -118,10 +118,15 @@ namespace ElectionAtlas.Lab
                 double planMs = sw.Elapsed.TotalMilliseconds;
                 string tag = mode == PrecinctMode.Random ? "random" : "polling";
                 ReportPlan(report, graph, plan, planMs, tag);
+                // The game's shapes come before votes: a stray piece that joins the precinct around it takes its homes along.
+                var areas = new PrecinctMapAreas(graph, plan);
+                sw.Restart();
+                var shapes = PrecinctShapes.Build(graph, plan, areas);
+                double shapesMs = sw.Elapsed.TotalMilliseconds;
+                plan.MoveUnits(graph, shapes.UnitMoves);
                 var margins = Margins.Measure(graph, plan, parties, seed);
                 margins.Report(report, input);
-                var areas = new PrecinctMapAreas(graph, plan);
-                ReportBytes(report, graph, plan, margins, areas);
+                ReportBytes(report, graph, plan, margins, areas, shapes, shapesMs);
                 string svg = Path.Combine(outDir, $"{name}-{tag}-{size.ToString().ToLowerInvariant()}.svg");
                 SvgMap.Write(svg, graph, plan, $"{input.City} · {(mode == PrecinctMode.Random ? "Random" : "Polling places")} · {size} · {plan.Precincts.Length} precincts");
                 report.Line($"Map: {svg}");
@@ -132,12 +137,10 @@ namespace ElectionAtlas.Lab
                     report.Line($"Results preview: {resultsSvg}");
                     if (districtFill)
                     {
-                        var fill = new PrecinctDistrictFill(graph, plan, areas);
+                        // The same precinct shapes the game's map draws (PrecinctShapes), under the blocks and lots.
                         string fillSvg = Path.Combine(outDir, $"{name}-{tag}-{size.ToString().ToLowerInvariant()}-results-district-fill.svg");
-                        SvgMap.Write(fillSvg, graph, plan, $"{input.City} · Modeled precinct results", parties, margins.PreviewResults, areas, fill);
+                        SvgMap.Write(fillSvg, graph, plan, $"{input.City} · Modeled precinct results", parties, margins.PreviewResults, areas, shapes);
                         report.Line($"District-fill preview: {fillSvg}");
-                        report.Line($"- Visual interpolation in {fill.Districts.Count} populated districts. " +
-                            $"{fill.Districts.Sum(d => d.InferredCells):N0} grid cells filled, {fill.Districts.Sum(d => d.UnclaimedCells):N0} unclaimed.");
                     }
                 }
             }
@@ -251,7 +254,7 @@ namespace ElectionAtlas.Lab
             r.Line($"- **Q1 pieces per district:** " + string.Join(", ", d.GroupBy(x => x.Pieces).OrderBy(x => x.Key).Select(x => $"{x.Count()} with {x.Key}")) +
                 $"; {d.Sum(x => x.ExclavePieces)} populated pieces too small for a precinct became exclaves, {d.Sum(x => x.EmptyExclavePieces)} empty pieces merged.");
             r.Line($"- **Q7:** in the kept plans {d.Sum(x => x.Relaxations)} splits needed the minimum halved and {d.Sum(x => x.LastResorts)} took the closest-to-valid edge (over every plan drawn: {d.Sum(x => x.RelaxationsAllPlans)} and {d.Sum(x => x.LastResortsAllPlans)}); " +
-                $"{d.Count(x => x.FellBack)} of {d.Count} districts fell back to random mode ({d.Sum(x => x.StarvedCenters)} starved centers re-planned first), {d.Sum(x => x.SizeViolations)} precincts outside the limits (exclaves aside); {d.Sum(x => x.TreesDrawn):N0} trees drawn.");
+                $"{d.Count(x => x.FellBack)} of {d.Count} districts fell back to random mode ({d.Sum(x => x.StarvedCenters)} starved centers re-planned first), {d.Sum(x => x.SizeViolations)} precincts outside the limits (exclaves aside); {d.Sum(x => x.TreesDrawn):N0} trees drawn; {d.Sum(x => x.Resplits)} pairs re-split and {d.Sum(x => x.UnitMoves)} units moved to tidy the shapes.");
             if (tag != "random")
                 r.Line($"- Centers: {d.Sum(x => x.VirtualCenters)} virtual; {plan.Precincts.Count(p => p.PollingPlace < 0 && !p.Oversized)} precincts with a temporary polling place; " +
                     $"{plan.Precincts.Where(p => p.PollingPlace >= 0).GroupBy(p => p.PollingPlace).Count(x => x.Count() > 1)} buildings shared by several precincts.");
@@ -266,7 +269,7 @@ namespace ElectionAtlas.Lab
 
         // ------------------------------------------------------------ bytes and triangles (Lab question 6)
 
-        private static void ReportBytes(Report r, BlockGraph g, PrecinctPlan plan, Margins margins, PrecinctMapAreas areas)
+        private static void ReportBytes(Report r, BlockGraph g, PrecinctPlan plan, Margins margins, PrecinctMapAreas areas, PrecinctShapes shapes, double shapesMs)
         {
             // Random mode plan: every unit's representative point in Morton order, delta and varint coded, plus its precinct
             // number run-length coded in that order. Polling place mode: centers (a point each) and their potentials.
@@ -287,26 +290,29 @@ namespace ElectionAtlas.Lab
             r.Line($"- **Q6 bytes:** random-mode plan about {(pointBytes + runBytes) / 1024.0:0.0} KB ({units.Count:N0} unit points {pointBytes / 1024.0:0.0} KB, runs {runBytes / 1024.0:0.0} KB); " +
                 $"polling place plan about {pollingBytes / 1024.0:0.0} KB; returns {returns:N0} bytes per election ({returns * 8 / 1024.0:0.0} KB for the last 8).");
 
-            // Triangles: blocks in one precinct as simplified polygons, split blocks and street-side pieces as
-            // zone rectangles, and precinct lines as strips along the streets between precincts.
-            long polygon = 0, lines = 0;
-            for (int f = 0; f < g.FaceCount; f++)
+            // Triangles: exactly what the game's overlay draws (PrecinctMapGeometry).
+            var sw = Stopwatch.StartNew();
+            var map = PrecinctMapGeometry.Build(g, plan, areas, shapes);
+            double ms = shapesMs + sw.Elapsed.TotalMilliseconds;
+            double cover = map.RingArea2 > 0 ? (double)map.TriangleArea2 / map.RingArea2 : 1;
+            var s = map.Shapes;
+
+            // How much of each planned district the precinct shapes cover, against the district's own outline.
+            long districtArea = 0, shapeArea = 0;
+            var planned = new HashSet<int>(plan.Precincts.Select(p => p.District));
+            foreach (int d in planned)
             {
-                if (areas.WholeFacePrecinct[f] < 0) continue;
-                foreach (var ring in g.Rings(f))
-                {
-                    int n = Simplify(ring, 100);
-                    polygon += Math.Max(0, n - 2) + (BlockGraph.RingArea2(ring) < 0 ? 2 : 0);
-                }
+                var di = g.Input.Districts[d];
+                var ring = new int[di.RingPointCount * 2];
+                for (int i = 0; i < di.RingPointCount; i++) { ring[2 * i] = g.Input.RingPoints[di.FirstRingPoint + i].X; ring[2 * i + 1] = g.Input.RingPoints[di.FirstRingPoint + i].Z; }
+                districtArea += Math.Abs(BlockGraph.RingArea2(ring));
             }
-            long cells = 2L * areas.Zones.Count;
-            for (int s = 0; s < g.SubEdgeCount; s++)
-            {
-                int a = g.UnitOf[2 * s], b = g.UnitOf[2 * s + 1];
-                int pa = a >= 0 ? plan.UnitPrecinct[a] : -1, pb = b >= 0 ? plan.UnitPrecinct[b] : -1;
-                if (pa != pb) lines += 2L * (g.SubPointCount[s] - 1);
-            }
-            r.Line($"- **Q6 triangles (estimate):** {polygon + cells + lines:N0} (block polygons {polygon:N0}, zone rectangles {cells:N0}{(g.Input.ZoneBlocks.Length == 0 ? " (no zone cells in this input)" : "")}, precinct lines {lines:N0}); budget 100,000.");
+            for (int q = 0; q < s.Rings.Length; q++) foreach (var ring in s.Rings[q]) shapeArea += BlockGraph.RingArea2(ring);
+            int pieces = s.Rings.Count(rings => rings.Count(ring => BlockGraph.RingArea2(ring) > 0) > 1);
+            r.Line($"- **Q6 triangles:** {map.Triangles.Count:N0} in {ms:0.0} ms for {map.Polygons:N0} precinct shapes ({map.FailedPolygons} not fully triangulated; triangles cover {cover:P2} of them); budget 100,000.");
+            r.Line($"- **Precinct shapes:** cover {(districtArea > 0 ? (double)shapeArea / districtArea : 0):P2} of their {planned.Count} districts; {pieces} precincts in more than one piece; " +
+                $"{s.Cells:N0} grid cells ({s.SeedCells:N0} from blocks, lots and homes, {s.GrownCells:N0} grown), {s.PiecesJoined} stray pieces joined ({s.UnitMoves.Count} units moved with them), " +
+                $"{s.IsolatedCells} isolated cells, {s.OutlineFallbacks} edges kept on the grid, {s.PlainBorders} borders redrawn on the grid, {s.BrokenRings} broken rings.");
         }
 
         private static ulong Morton(uint x, uint z)
@@ -321,44 +327,6 @@ namespace ElectionAtlas.Lab
             int n = 1;
             while (v >= 0x80) { v >>= 7; n++; }
             return n;
-        }
-
-        /// <summary>Douglas-Peucker on a closed ring (interleaved x, z, cm); returns the vertices kept.</summary>
-        private static int Simplify(int[] ring, long tolerance)
-        {
-            int n = ring.Length / 2;
-            if (n <= 3) return n;
-            var keep = new bool[n];
-            keep[0] = true;
-            int far = 0;
-            long best = -1;
-            for (int i = 1; i < n; i++)
-            {
-                long dx = ring[2 * i] - ring[0], dz = ring[2 * i + 1] - ring[1];
-                if (dx * dx + dz * dz > best) { best = dx * dx + dz * dz; far = i; }
-            }
-            keep[far] = true;
-            Dp(ring, 0, far, tolerance, keep);
-            Dp(ring, far, n, tolerance, keep);
-            return keep.Count(k => k);
-        }
-
-        private static void Dp(int[] ring, int a, int b, long tol, bool[] keep)
-        {
-            int n = ring.Length / 2;
-            if (b - a < 2) return;
-            double ax = ring[2 * a], az = ring[2 * a + 1], bx = ring[2 * (b % n)], bz = ring[2 * (b % n) + 1];
-            double best = -1;
-            int idx = -1;
-            for (int i = a + 1; i < b; i++)
-            {
-                double d = Math.Sqrt(FixedGeometrySegment(ring[2 * i], ring[2 * i + 1], ax, az, bx, bz));
-                if (d > best) { best = d; idx = i; }
-            }
-            if (best <= tol) return;
-            keep[idx] = true;
-            Dp(ring, a, idx, tol, keep);
-            Dp(ring, idx, b, tol, keep);
         }
 
         private static double FixedGeometrySegment(double px, double pz, double ax, double az, double bx, double bz)

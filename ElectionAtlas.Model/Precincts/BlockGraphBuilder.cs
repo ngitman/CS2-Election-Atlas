@@ -1338,7 +1338,7 @@ namespace ElectionAtlas.Model.Precincts
 
                 foreach (var p in m_PendingLinks)
                 {
-                    if (p.Kind == LinkKind.Chunk) AddLink(p.A, p.B, LinkKind.Chunk, s.ChunkBoundaryCm, s.ChunkCut, s.ChunkStep);
+                    if (p.Kind == LinkKind.Chunk) AddLink(p.A, p.B, LinkKind.Chunk, s.ChunkBoundaryCm, g.Units[p.A].Kind == UnitKind.Ring ? s.RingCut : s.ChunkCut, s.ChunkStep);
                     else AddLink(p.A, p.B, LinkKind.Orphan, 1_000, s.LocalCut, s.LocalStep);
                 }
 

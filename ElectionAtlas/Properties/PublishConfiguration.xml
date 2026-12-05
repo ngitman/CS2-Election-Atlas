@@ -19,7 +19,7 @@ Election Atlas 0.1.0 is an early beta. Election history is saved with your city 
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<Tag Value="Code Mod" />
 	<ModVersion Value="0.1.0" />
-	<GameVersion Value="1.6.*" />
+	<GameVersion Value="1.7.*" />
 	<ChangeLog Value="First public beta with Election Day, district returns and replays, editable parties, monthly polls, and saved election history." />
 	<ExternalLink Type="github" Url="https://github.com/ngitman/CS2-Election-Atlas" />
 </Publish>

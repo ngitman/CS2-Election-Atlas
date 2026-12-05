@@ -141,7 +141,44 @@ namespace ElectionAtlas.Dev
 
         // ---------------------------------------------------------------- export
 
+        /// <summary>Exports the city's precinct inputs to a file for the Lab; returns the status line.</summary>
         public string Export(VoterReader reader, string city, string source, string directory)
+        {
+            var total = Stopwatch.StartNew();
+            var input = BuildInput(reader, city, source, out var table, out _, out string timing);
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, $"precincts-{DateTime.Now:yyyyMMdd-HHmmss}{PrecinctInputFile.Extension}");
+            using (var file = File.Create(path)) PrecinctInputFile.Write(file, input);
+            long bytes = new FileInfo(path).Length;
+
+            int owned = 0, offSurface = 0, raised = 0, rail = 0, highway = 0, onEdge = 0, sides = 0;
+            foreach (var e in input.Edges)
+            {
+                if ((e.Flags & RoadEdgeFlags.Owned) != 0) owned++;
+                if (!e.IsSurface) offSurface++;
+                if ((e.Flags & RoadEdgeFlags.Raised) != 0) raised++;
+                if (e.Class == RoadClass.Rail) rail++;
+                if (e.Class == RoadClass.Highway) highway++;
+            }
+            foreach (var h in input.Homes) { if (h.Edge >= 0) onEdge++; if (h.Side >= 0) sides++; }
+            int zoneOwned = 0;
+            foreach (var z in input.ZoneBlocks) if (z.Edge >= 0) zoneOwned++;
+
+            string summary =
+                $"{input.Edges.Length} edges ({rail} rail, {highway} highway, {offSurface} bridge/tunnel, {raised} raised, {owned} with an Owner), " +
+                $"{input.Nodes.Length} nodes, {input.Points.Length} polyline points; {input.Homes.Length} homes ({onEdge} on an exported edge, {sides} with a side) " +
+                $"with {table.TotalVoters} voters; {input.Districts.Length} districts; {input.Candidates.Length} polling place candidates; " +
+                $"{input.ZoneBlocks.Length} zone blocks ({zoneOwned} owned by an exported edge)";
+            Mod.Log.Info($"[precincts] exported {summary}; fingerprint {input.RoadFingerprint:X16}; {timing}, total with the file {total.Elapsed.TotalMilliseconds:0} ms; {bytes} bytes to {path}");
+            return $"Exported precinct inputs: {input.Edges.Length:N0} edges, {input.Homes.Length:N0} homes, {table.TotalVoters:N0} voters, " +
+                $"{input.Candidates.Length:N0} polling place candidates, {input.ZoneBlocks.Length:N0} zone blocks in {total.Elapsed.TotalMilliseconds:0} ms ({bytes / 1024:N0} KB) to\n{path}";
+        }
+
+        /// <summary>
+        /// The city's precinct inputs in memory, with the voter table and districts of the same read (so precinct
+        /// returns can be allocated against that very electorate), and a timing note.
+        /// </summary>
+        public PrecinctInput BuildInput(VoterReader reader, string city, string source, out GroupTable table, out DistrictInfo[] districts, out string timing)
         {
             var total = Stopwatch.StartNew();
             var em = m_EntityManager;
@@ -154,8 +191,6 @@ namespace ElectionAtlas.Dev
 
             // Voters through the one reader, recording where each household lives.
             reader.RecordHomes = true;
-            GroupTable table;
-            DistrictInfo[] districts;
             string[] names;
             try { table = reader.ReadAll(out districts, out names); }
             finally { reader.RecordHomes = false; }
@@ -329,33 +364,8 @@ namespace ElectionAtlas.Dev
 
             input.Validate();
             input.RoadFingerprint = RoadNetworkFingerprint.Compute(input.Nodes, input.Edges, input.Points);
-            Directory.CreateDirectory(directory);
-            string path = Path.Combine(directory, $"precincts-{DateTime.Now:yyyyMMdd-HHmmss}{PrecinctInputFile.Extension}");
-            using (var file = File.Create(path)) PrecinctInputFile.Write(file, input);
-            long bytes = new FileInfo(path).Length;
-
-            int owned = 0, offSurface = 0, raised = 0, rail = 0, highway = 0, onEdge = 0, sides = 0;
-            foreach (var e in input.Edges)
-            {
-                if ((e.Flags & RoadEdgeFlags.Owned) != 0) owned++;
-                if (!e.IsSurface) offSurface++;
-                if ((e.Flags & RoadEdgeFlags.Raised) != 0) raised++;
-                if (e.Class == RoadClass.Rail) rail++;
-                if (e.Class == RoadClass.Highway) highway++;
-            }
-            foreach (var h in input.Homes) { if (h.Edge >= 0) onEdge++; if (h.Side >= 0) sides++; }
-            int zoneOwned = 0;
-            foreach (var z in input.ZoneBlocks) if (z.Edge >= 0) zoneOwned++;
-
-            string summary =
-                $"{input.Edges.Length} edges ({rail} rail, {highway} highway, {offSurface} bridge/tunnel, {raised} raised, {owned} with an Owner), " +
-                $"{input.Nodes.Length} nodes, {input.Points.Length} polyline points; {input.Homes.Length} homes ({onEdge} on an exported edge, {sides} with a side) " +
-                $"with {table.TotalVoters} voters; {input.Districts.Length} districts; {input.Candidates.Length} polling place candidates; " +
-                $"{input.ZoneBlocks.Length} zone blocks ({zoneOwned} owned by an exported edge)";
-            string timing = $"voters {votersMs:0} ms, roads {roadsMs:0.0} ms, zones {zonesMs:0.0} ms, homes and candidates {buildingsMs:0.0} ms, total {total.Elapsed.TotalMilliseconds:0} ms";
-            Mod.Log.Info($"[precincts] exported {summary}; fingerprint {input.RoadFingerprint:X16}; {timing}; {bytes} bytes to {path}");
-            return $"Exported precinct inputs: {input.Edges.Length:N0} edges, {input.Homes.Length:N0} homes, {table.TotalVoters:N0} voters, " +
-                $"{input.Candidates.Length:N0} polling place candidates, {input.ZoneBlocks.Length:N0} zone blocks in {total.Elapsed.TotalMilliseconds:0} ms ({bytes / 1024:N0} KB) to\n{path}";
+            timing = $"voters {votersMs:0} ms, roads {roadsMs:0.0} ms, zones {zonesMs:0.0} ms, homes and candidates {buildingsMs:0.0} ms, input {total.Elapsed.TotalMilliseconds:0} ms";
+            return input;
         }
 
         /// <summary>Polling place kind of a civic building, in priority order (police last; the planner skips them).</summary>

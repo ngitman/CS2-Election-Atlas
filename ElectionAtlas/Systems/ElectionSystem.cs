@@ -22,8 +22,9 @@ namespace ElectionAtlas.Systems
     /// <summary>
     /// Phases 4-5: the calendar. On each new in-game month it runs a poll (while a City Hall stands) and, when
     /// due, an election. Elections and polls are frozen into the <see cref="ElectionLedger"/>, which
-    /// ElectionStoreSystem saves when enabled. A City Hall shutdown doesn't stop anything; it becomes a penalty
-    /// for the governing party.
+    /// ElectionStoreSystem saves when enabled. The ledger also holds the city's party lineup, so it is staged,
+    /// matched to its save and cleared on preload with the rest. A City Hall shutdown doesn't stop anything; it
+    /// becomes a penalty for the governing party.
     ///
     /// Cost: the voters are counted by a census taken in the last quarter of each month, in Burst slices of
     /// <see cref="kSliceHouseholds"/> households scheduled on worker threads behind the game's own jobs (the main
@@ -47,7 +48,7 @@ namespace ElectionAtlas.Systems
         private Unity.Entities.EntityQuery m_TimeDataQuery;
         private VoterReader m_Reader;
         private readonly ModelConfig m_Config = new ModelConfig();
-        private readonly ProfileConfig m_ProfileConfig = new ProfileConfig();
+        private ModelConfig m_ConfigWithoutPlace;
         private readonly Dictionary<long, DistrictProfile> m_Profiles = new Dictionary<long, DistrictProfile>();
         private Unity.Entities.EntityQuery m_DistrictQuery;
 
@@ -89,6 +90,11 @@ namespace ElectionAtlas.Systems
         public int DevMonthOffset { get; private set; }
 
         public ModelConfig Config => m_Config;
+
+        /// <summary>The model as the player set it up: with where voters live (the default) or without it.</summary>
+        public ModelConfig ActiveConfig => (Mod.Settings?.PlaceEffects ?? PlaceEffects.On) == PlaceEffects.On
+            ? m_Config
+            : m_ConfigWithoutPlace ?? (m_ConfigWithoutPlace = m_Config.For(PlaceEffects.Off));
 
         /// <summary>Each district's current profile (by district id), from the latest read.</summary>
         public IReadOnlyDictionary<long, DistrictProfile> Profiles => m_Profiles;
@@ -214,6 +220,8 @@ namespace ElectionAtlas.Systems
                 Mod.Log.Info($"Election data loaded: {Ledger.State}, {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s), next {ElectionSchedule.Format(Ledger.NextElectionMonth)}; {world}");
             else
                 Mod.Log.Info($"No election history restored for {world}");
+            string lineupSource = restored && Ledger.Parties != null ? "saved with the city" : "the default for new cities";
+            Mod.Log.Info($"Party lineup ({lineupSource}): {string.Join(", ", CurrentParties().Select(p => p.Name))}");
             WarmUpModel();
         }
 
@@ -255,7 +263,7 @@ namespace ElectionAtlas.Systems
             var parties = CurrentParties();
             ElectionModel.RunElection(table, parties, null, GoverningRule.PopularVote, TurnoutPreset.UsGeneral, m_Config, 1);
             ElectionModel.RunPoll(table, parties, null, m_Config);
-            Mod.Log.Info($"Model warmed up in {sw.ElapsedMilliseconds} ms");
+            Mod.DevLog($"Model warmed up in {sw.ElapsedMilliseconds} ms");
         }
 
         protected override void OnUpdate()
@@ -277,7 +285,7 @@ namespace ElectionAtlas.Systems
 
                 // Every slice was scheduled at least one update ago, so this doesn't wait.
                 var table = m_Reader.Finish(out var districts, out var names);
-                UpdateProfiles(districts);
+                UpdateProfiles(table, districts);
                 if (m_PendingPoll || m_PendingElection)
                 {
                     Process(table, districts, names, m_PendingMonth, m_PendingPoll, m_PendingElection, ReadNote("on the spot"), scheduled: true);
@@ -297,6 +305,7 @@ namespace ElectionAtlas.Systems
             if (tick.IsNewMonth)
             {
                 DataVersion++;
+                LogMonth(now, "calendar");
                 if (tick.RunPoll || tick.RunElection)
                 {
                     if (!TryProcessCensus(now, tick.RunPoll, tick.RunElection, scheduled: true))
@@ -313,6 +322,17 @@ namespace ElectionAtlas.Systems
             // Late in the month: take the census next month's poll will use, in the background.
             if (m_CensusMonth != now && m_CityHall.State != GovernmentState.NoCityHall && MonthProgress >= kCensusStart)
                 BeginRead(now);
+        }
+
+        /// <summary>
+        /// One line per month the ledger counts: what the calendar saw then. Months are rare (a game day each), so this
+        /// is never per-frame work, and a test can follow shutdown months and the schedule from the log.
+        /// </summary>
+        private void LogMonth(int now, string how)
+        {
+            string cityHall = m_CityHall.CityHallCount == 0 ? "none" : m_CityHall.IsShutDown ? "shut down" : "working";
+            Mod.DevLog($"[calendar] {ElectionSchedule.Format(now)} counted ({how}): {Ledger.State}, City Hall {cityHall}, " +
+                $"shutdown months this term {Ledger.ShutdownMonths:0}, next election {ElectionSchedule.Format(Ledger.NextElectionMonth)}");
         }
 
         private void BeginRead(int month)
@@ -336,13 +356,12 @@ namespace ElectionAtlas.Systems
             return true;
         }
 
-        /// <summary>Refreshes district profiles from the reader's last land-use pass.</summary>
-        private void UpdateProfiles(DistrictInfo[] districts)
+        /// <summary>Refreshes district profiles (by id, for the UI) from the ones the reader classified into the table.</summary>
+        private void UpdateProfiles(GroupTable table, DistrictInfo[] districts)
         {
-            var land = m_Reader.LandUse;
             m_Profiles.Clear();
-            for (int i = 0; i < districts.Length && i < land.Length; i++)
-                if (districts[i].IsSeat) m_Profiles[districts[i].Id] = DistrictProfiles.Classify(land[i], m_ProfileConfig);
+            for (int i = 0; i < districts.Length; i++)
+                if (districts[i].IsSeat) m_Profiles[districts[i].Id] = table.Profile(i);
             DataVersion++;
         }
 
@@ -384,24 +403,21 @@ namespace ElectionAtlas.Systems
         {
             if (table.TotalVoters == 0)
             {
-                Mod.Log.Info($"{ElectionSchedule.Format(month)}: no voting-age residents yet; poll and election skipped");
+                Mod.DevLog($"{ElectionSchedule.Format(month)}: no voting-age residents yet; poll and election skipped");
                 return;
             }
 
             var parties = CurrentParties();
-            var settings = Mod.Settings;
+            var cfg = ActiveConfig;
             var sw = Stopwatch.StartNew();
 
             if (election)
             {
-                var condition = Ledger.Condition(m_CityHall.CityHallCount > 0, m_CityHall.IsShutDown, m_CityHall.Efficiency);
+                var condition = CurrentCondition();
                 int number = Ledger.Archive.NextNumber;
-                var result = ElectionModel.RunElection(table, parties, Ledger.GoverningPartyId,
-                    settings?.GoverningRule ?? GoverningRule.PopularVote, settings?.TurnoutPreset ?? TurnoutPreset.UsGeneral,
-                    m_Config, ElectionModel.MakeSeed(Ledger.UnlockedMonth, number), condition,
-                    DistrictInfo.IndexOfOutside(districts));
+                var result = RunElectionModel(table, parties, districts, number, condition, false, out _);
                 var snapshot = ElectionSnapshot.Capture(result, parties, districts, number,
-                    ElectionSchedule.YearOf(month), ElectionSchedule.MonthOf(month), m_Config.Map);
+                    ElectionSchedule.YearOf(month), ElectionSchedule.MonthOf(month), cfg.Map);
 
                 Ledger.RecordElection(snapshot, month, Cadence);
                 m_CityHall.ApplyFoundingElection();
@@ -411,13 +427,14 @@ namespace ElectionAtlas.Systems
                 Mod.Log.Info($"Election #{number} ({ElectionSchedule.Format(month)}): turnout {snapshot.Turnout:P1}, " +
                     string.Join(", ", snapshot.Parties.Select((p, i) => $"{p.Name} {snapshot.Share(i):P1}")) +
                     $"; governing {snapshot.GoverningParty?.Name ?? "nobody"}; next {ElectionSchedule.Format(Ledger.NextElectionMonth)}" +
-                    (condition.IsNormal ? "" : $"; shutdown months {condition.ShutdownMonths}, efficiency gap {condition.EfficiencyDeficit:P0}"));
+                    (condition.IsNormal ? "" : $"; shutdown months {condition.ShutdownMonths}, efficiency gap {condition.EfficiencyDeficit:P0}") +
+                    (ReferenceEquals(cfg, m_Config) ? "" : "; where voters live: off"));
             }
 
             if (poll)
             {
                 var condition = Ledger.Condition(m_CityHall.CityHallCount > 0, m_CityHall.IsShutDown, m_CityHall.Efficiency);
-                var result = ElectionModel.RunPoll(table, parties, Ledger.GoverningPartyId, m_Config, condition);
+                var result = ElectionModel.RunPoll(table, parties, Ledger.GoverningPartyId, cfg, condition);
                 LatestPoll = result;
                 LatestPollDistrictNames = names;
                 LatestPollDistricts = districts;
@@ -425,13 +442,58 @@ namespace ElectionAtlas.Systems
                     Ledger.Polls.Add(PollRecord.From(result, month, Ledger.GoverningPartyId, districts));
             }
 
-            Mod.Log.Info($"{ElectionSchedule.Format(month)}: {(election ? "election + " : "")}{(poll ? "poll" : "")} on {table.TotalVoters:N0} voters ({table.Groups.Count} groups); {readNote}; model {sw.Elapsed.TotalMilliseconds:0.00} ms");
+            Mod.DevLog($"{ElectionSchedule.Format(month)}: {(election ? "election + " : "")}{(poll ? "poll" : "")} on {table.TotalVoters:N0} voters ({table.Groups.Count} groups); {readNote}; model {sw.Elapsed.TotalMilliseconds:0.00} ms");
             DataVersion++;
         }
 
         private ElectionCadence Cadence => Mod.Settings?.Cadence ?? ElectionCadence.EveryYear;
 
-        public Party[] CurrentParties() => Mod.Settings?.GetParties() ?? Setting.TwoPartyPreset;
+        /// <summary>
+        /// The one place the lineup is resolved: the loaded city's own, which a city without one (new, or saved before
+        /// format v4) takes from the default for new cities once and keeps (<see cref="ElectionLedger.Lineup"/>).
+        /// </summary>
+        public Party[] CurrentParties() => Ledger.Lineup(Mod.Settings?.DefaultParties() ?? Setting.TwoPartyPreset);
+
+        /// <summary>The party editor's Save lineup: future polls and elections in this city use it; the next save keeps it.</summary>
+        public void SetCityParties(Party[] parties)
+        {
+            Ledger.Parties = parties ?? throw new ArgumentNullException(nameof(parties));
+            DataVersion++;
+        }
+
+        private GovernmentCondition CurrentCondition() =>
+            Ledger.Condition(m_CityHall.CityHallCount > 0, m_CityHall.IsShutDown, m_CityHall.Efficiency);
+
+        /// <summary>
+        /// The election model run the way this city's election number <paramref name="number"/> is: its government, the
+        /// governing rule and turnout preset from the settings, the City Hall condition and the election's seed. The one
+        /// place these are chosen, for real elections and the Debug precinct preview; <paramref name="keepRates"/> keeps the
+        /// group rates precinct returns are allocated from.
+        /// </summary>
+        private ElectionResult RunElectionModel(GroupTable table, Party[] parties, DistrictInfo[] districts, int number,
+            GovernmentCondition condition, bool keepRates, out ElectionWithRates withRates)
+        {
+            var settings = Mod.Settings;
+            var rule = settings?.GoverningRule ?? GoverningRule.PopularVote;
+            var preset = settings?.TurnoutPreset ?? TurnoutPreset.UsGeneral;
+            ulong seed = ElectionModel.MakeSeed(Ledger.UnlockedMonth, number);
+            int outside = DistrictInfo.IndexOfOutside(districts);
+            var cfg = ActiveConfig;
+            if (keepRates)
+            {
+                withRates = ElectionModel.RunElectionWithRates(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside);
+                return withRates.Result;
+            }
+            withRates = null;
+            return ElectionModel.RunElection(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside);
+        }
+
+        /// <summary>The next election as today's voters would decide it, with its group rates; nothing is recorded.</summary>
+        internal ElectionWithRates PreviewNextElection(GroupTable table, DistrictInfo[] districts)
+        {
+            RunElectionModel(table, CurrentParties(), districts, Ledger.Archive.NextNumber, CurrentCondition(), true, out var withRates);
+            return withRates;
+        }
 
         // ---------------------------------------------------------------- on demand (dev commands, UI)
 
@@ -439,7 +501,7 @@ namespace ElectionAtlas.Systems
         {
             var sw = Stopwatch.StartNew();
             var table = m_Reader.ReadAll(out var districts, out var names);
-            UpdateProfiles(districts);
+            UpdateProfiles(table, districts);
             Process(table, districts, names, month, poll, election, $"full read {sw.Elapsed.TotalMilliseconds:0.0} ms", scheduled: false);
         }
 
@@ -498,8 +560,17 @@ namespace ElectionAtlas.Systems
             DevMonthOffset += months;
             DataVersion++;
             int now = NowMonth;
+            int lastSeen = Ledger.LastMonthSeen;
             var tick = Ledger.OnMonth(now, m_CityHall.IsShutDown);
             string date = $"Test date: {ElectionSchedule.Format(now)} (offset +{DevMonthOffset}).";
+            if (tick.IsNewMonth)
+                LogMonth(now, "+1 month");
+            else
+            {
+                // A save written after dev jumps keeps its later calendar, so these months were already counted.
+                Mod.Log.Info($"[calendar] {ElectionSchedule.Format(now)} not counted (+1 month): this city's calendar already reached {ElectionSchedule.Format(lastSeen)}");
+                date += $" This city's calendar already reached {ElectionSchedule.Format(lastSeen)}, so this month isn't counted again.";
+            }
             if (!GovernmentGate.PollsRun(Ledger.State)) return $"{date} Elections and polls are paused without a City Hall.";
 
             // A previous simulation update may already have advanced the ledger to a due election.
@@ -527,7 +598,7 @@ namespace ElectionAtlas.Systems
             ClearCensus();
             m_PendingPoll = m_PendingElection = false;
             var state = m_CityHall.State;
-            Ledger = new ElectionLedger();
+            Ledger = new ElectionLedger { Parties = Ledger.Parties };
             PendingResultNotice = ResultNotice.None;
             Ledger.OnGovernmentChanged(GovernmentState.NoCityHall, state == GovernmentState.Active || state == GovernmentState.Suspended ? GovernmentState.AwaitingFounding : state, NowMonth, Cadence);
             if (state != GovernmentState.NoCityHall) m_CityHall.DevSetState(GovernmentState.AwaitingFounding);
@@ -535,7 +606,7 @@ namespace ElectionAtlas.Systems
             LatestPoll = null;
             DevMonthOffset = 0;
             DataVersion++;
-            return "Election data reset: no elections, no polls, founding election rescheduled.";
+            return "Election data reset: no elections, no polls, founding election rescheduled. The party lineup is kept.";
         }
 #endif
     }

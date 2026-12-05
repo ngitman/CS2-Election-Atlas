@@ -18,9 +18,9 @@ namespace ElectionAtlas.Model
     }
 
     /// <summary>
-    /// Everything about a city's elections that is kept between months and saved: the schedule, who governs,
-    /// shutdown months this term, past elections and polls. Pure bookkeeping, so it can be unit-tested; the
-    /// game side feeds it dates and City Hall state and runs the polls and elections it asks for.
+    /// Everything about a city's elections that is kept between months and saved: the party lineup, the schedule,
+    /// who governs, shutdown months this term, past elections and polls. Pure bookkeeping, so it can be unit-tested;
+    /// the game side feeds it dates and City Hall state and runs the polls and elections it asks for.
     /// Dates are month indexes (<see cref="ElectionSchedule.MonthIndex"/>).
     /// </summary>
     public sealed class ElectionLedger
@@ -28,9 +28,15 @@ namespace ElectionAtlas.Model
         /// <summary>
         /// Save format. 1: ledger, elections, polls. 2: adds an "includes data" flag after the version. 3: adds a
         /// district table after the flag (each live district entity with its id at save time), so ids can be mapped
-        /// to the renumbered entities on load.
+        /// to the renumbered entities on load. 4: adds the city's party lineup after the district table.
         /// </summary>
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
+
+        /// <summary>
+        /// The city's own party lineup, or null for a city that has none yet (a new city, or a save from before
+        /// format v4). Read it through <see cref="Lineup"/>.
+        /// </summary>
+        public Party[] Parties;
 
         public GovernmentState State = GovernmentState.NoCityHall;
         public int UnlockedMonth = ElectionSchedule.NotScheduled;
@@ -40,6 +46,14 @@ namespace ElectionAtlas.Model
         public float ShutdownMonths;
         public ElectionArchive Archive = new ElectionArchive();
         public PollHistory Polls = new PollHistory();
+
+        /// <summary>
+        /// The city's party lineup. A city without one adopts <paramref name="defaultLineup"/> (the default for new
+        /// cities) the first time it's asked and keeps it, so a later change to the default doesn't reach it; the
+        /// next save writes it into the city.
+        /// </summary>
+        public Party[] Lineup(Party[] defaultLineup) =>
+            Parties ??= defaultLineup ?? throw new ArgumentNullException(nameof(defaultLineup));
 
         /// <summary>Call when the City Hall gate changes state.</summary>
         public void OnGovernmentChanged(GovernmentState from, GovernmentState to, int now, ElectionCadence cadence)
@@ -155,6 +169,7 @@ namespace ElectionAtlas.Model
         /// <summary>Starts over (new city, or a dev reset).</summary>
         public void Reset()
         {
+            Parties = null;
             State = GovernmentState.NoCityHall;
             UnlockedMonth = ElectionSchedule.NotScheduled;
             NextElectionMonth = ElectionSchedule.NotScheduled;

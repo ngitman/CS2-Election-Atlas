@@ -64,28 +64,35 @@ namespace ElectionAtlas.Model
             var votes = new double[districtCount * partyCount];
             var eligible = new long[districtCount];
             var shares = new float[partyCount];
+            var centers = PlaceCenters.Of(cfg.Lean, table.Traits);
 
             var groups = table.Groups;
             var groupTurnout = retainRates ? new float[groups.Count] : null;
+            var groupGoverningTurnout = retainRates ? new float[groups.Count] : null;
             var groupShares = retainRates ? new float[checked(groups.Count * partyCount)] : null;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
                 eligible[g.District] += g.Count;
 
-                float turnout = curve.Turnout(g);
+                var lean = LeanModel.Lean(g, cfg.Lean, centers, table.Profile(g.District));
+                VoteModel.Shares(lean, g.AvgHappiness, parties, incumbent, cfg, shares, incumbentPenalty, out var failure);
+                // A failing government moves its own voters' turnout and everyone else's apart (FailureWeights).
+                float turnout = curve.Turnout(g, failure.Others);
+                float governingTurnout = failure.IsNone ? turnout : curve.Turnout(g, failure.Governing);
                 double voters = g.Count * (double)turnout;
-                VoteModel.Shares(LeanModel.Lean(g, cfg.Lean), g.AvgHappiness, parties, incumbent, cfg, shares, incumbentPenalty);
+                double governingVoters = g.Count * (double)governingTurnout;
 
                 if (retainRates)
                 {
                     groupTurnout[i] = turnout;
+                    groupGoverningTurnout[i] = governingTurnout;
                     Array.Copy(shares, 0, groupShares, i * partyCount, partyCount);
                 }
 
                 int row = g.District * partyCount;
                 for (int p = 0; p < partyCount; p++)
-                    votes[row + p] += voters * shares[p];
+                    votes[row + p] += (p == incumbent ? governingVoters : voters) * shares[p];
             }
 
             var districts = new DistrictResult[districtCount];
@@ -141,7 +148,9 @@ namespace ElectionAtlas.Model
                 Districts = districts,
                 Seed = seed,
             };
-            election = retainRates ? new ElectionWithRates(result, table, outsideDistrict, groupTurnout, groupShares) : null;
+            election = retainRates
+                ? new ElectionWithRates(result, table, outsideDistrict, incumbent, groupTurnout, groupGoverningTurnout, groupShares)
+                : null;
             return result;
         }
 
@@ -164,12 +173,13 @@ namespace ElectionAtlas.Model
             var respondents = new long[districtCount];
             var shares = new float[partyCount];
             var preference = new float[partyCount];
+            var centers = PlaceCenters.Of(cfg.Lean, table.Traits);
 
             var groups = table.Groups;
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
-                var lean = LeanModel.Lean(g, cfg.Lean);
+                var lean = LeanModel.Lean(g, cfg.Lean, centers, table.Profile(g.District));
                 respondents[g.District] += g.Count;
 
                 float governingPreference = 0f;

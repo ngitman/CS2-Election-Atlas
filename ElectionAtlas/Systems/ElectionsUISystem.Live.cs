@@ -177,9 +177,8 @@ namespace ElectionAtlas.Systems
                 m_NoticeIsResults ? m_NoticeSnapshot.GoverningParty?.Name : null);
         }
 
-        [System.Diagnostics.Conditional("DEV_TOOLS")]
         private static void LogNotice(ElectionSnapshot snapshot, bool results, string what) =>
-            Mod.Log.Info($"[election day] notice: {(results ? "results" : "polls closed")} for election #{snapshot.Number}, {what}");
+            Mod.DevLog($"[election day] notice: {(results ? "results" : "polls closed")} for election #{snapshot.Number}, {what}");
 
 #if DEV_TOOLS
         /// <summary>Previews a notice for the live election, or the latest one; it shows even while the panel is open.</summary>

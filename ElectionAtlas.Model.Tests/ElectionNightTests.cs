@@ -26,8 +26,8 @@ namespace ElectionAtlas.Model.Tests
         /// <summary>Two small rich districts vote Right, one huge poor district votes Left (as in ElectionTests).</summary>
         private static GroupTable SplitCity() => new GroupTable(3, new[]
         {
-            new VoterGroup(0, AgeBand.Adult, 4, 3, JobSector.Office, 200, 50f),
-            new VoterGroup(1, AgeBand.Adult, 4, 3, JobSector.Office, 200, 50f),
+            new VoterGroup(0, AgeBand.Adult, 2, 3, JobSector.Commercial, 200, 50f),
+            new VoterGroup(1, AgeBand.Adult, 2, 3, JobSector.Commercial, 200, 50f),
             new VoterGroup(2, AgeBand.Adult, 0, 0, JobSector.Unemployed, 5000, 50f),
         });
 

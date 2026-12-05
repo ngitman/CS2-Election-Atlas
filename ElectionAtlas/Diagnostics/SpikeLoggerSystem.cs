@@ -282,19 +282,22 @@ namespace ElectionAtlas.Diagnostics
                 voters[g.District] += g.Count;
                 happiness[g.District] += (double)g.AvgHappiness * g.Count;
             }
-            Log.Info($"[phase 3] voting-age residents={table.TotalVoters} in {names.Length - 1} district(s) + {DistrictInfo.OutsideName}");
+            Log.Info($"[phase 3] voting-age residents={table.TotalVoters} in {names.Length - 1} district(s) + {DistrictInfo.OutsideName}; " +
+                $"typical homes/cell={table.Traits.HousingDensity:0.00} regional={table.Traits.RegionalPopulation:N0}; grid {m_Reader.RegionGridNote}");
             for (int d = 0; d < names.Length; d++)
             {
                 if (voters[d] == 0) continue;
-                Log.Info($"[phase 3]   {names[d]}: voters={voters[d]} avgHappiness={happiness[d] / voters[d]:0.0}");
+                int district = d;
+                var place = CityTraits.Of(table.Groups.Where(g => g.District == district).ToArray());
+                Log.Info($"[phase 3]   {names[d]}: voters={voters[d]} avgHappiness={happiness[d] / voters[d]:0.0} " +
+                    $"voters' homes/cell={place.HousingDensity:0.00} regional={place.RegionalPopulation:N0}");
             }
 
             var land = m_Reader.LandUse;
-            var cfg = new ProfileConfig();
             for (int d = 0; d < names.Length - 1 && d < land.Length; d++)
             {
                 var l = land[d];
-                Log.Info($"[profiles] {names[d]}: {DistrictProfiles.Classify(l, cfg)} | households={l.Households} area={l.AreaM2 / 10000f:0.0} ha " +
+                Log.Info($"[profiles] {names[d]}: {table.Profile(d)} | households={l.Households} area={l.AreaM2 / 10000f:0.0} ha " +
                     $"({l.HouseholdsPerHectare:0.0}/ha) homes/cell={l.HomeDensity:0.00} jobs={l.Jobs} (industrial {l.IndustrialJobs}, office {l.OfficeJobs}, commercial {l.CommercialJobs})");
             }
 

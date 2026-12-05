@@ -32,6 +32,39 @@ namespace ElectionAtlas.Model.Precincts
 
     public static class PrecinctAllocator
     {
+        /// <summary>
+        /// The census by precinct: every voter-group slot's members and happiness summed over each precinct's units, as a
+        /// table whose "districts" are the plan's precincts. Homes the plan couldn't place are missing, so their district
+        /// won't reconcile and keeps its district result.
+        /// </summary>
+        public static GroupTable CensusByPrecinct(BlockGraph graph, PrecinctPlan plan)
+        {
+            int precincts = plan.Precincts.Length, slots = GroupKey.SlotsPerDistrict;
+            var sums = new GroupSums[Math.Max(1, precincts) * slots];
+            for (int u = 0; u < graph.Units.Length; u++)
+            {
+                var unit = graph.Units[u];
+                int q = plan.UnitPrecinct[u];
+                if (unit.District < 0 || q < 0) continue;
+                for (int i = 0; i < unit.SlotCount; i++)
+                {
+                    var sc = graph.UnitSlots[unit.FirstSlot + i];
+                    sums[q * slots + sc.Slot].Count += sc.Count;
+                    sums[q * slots + sc.Slot].Happiness += sc.HappinessSum;
+                }
+            }
+            return GroupTable.FromSlots(Math.Max(1, precincts), sums);
+        }
+
+        /// <summary>Allocates <paramref name="election"/>'s district results to the precincts of <paramref name="plan"/>.</summary>
+        public static PrecinctAllocation Allocate(ElectionWithRates election, BlockGraph graph, PrecinctPlan plan)
+        {
+            var districtOfPrecinct = new int[plan.Precincts.Length];
+            for (int q = 0; q < districtOfPrecinct.Length; q++) districtOfPrecinct[q] = plan.Precincts[q].District;
+            var census = plan.Precincts.Length > 0 ? CensusByPrecinct(graph, plan).Groups : (IReadOnlyList<VoterGroup>)Array.Empty<VoterGroup>();
+            return Allocate(election, census, districtOfPrecinct);
+        }
+
         /// <param name="election">The district election and its captured rates.</param>
         /// <param name="precinctGroups">The census groups indexed by precinct. Happiness comes from the captured district rates.</param>
         /// <param name="districtOfPrecinct">The parent district at each precinct index, in the same order as the census.</param>

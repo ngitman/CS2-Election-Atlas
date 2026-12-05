@@ -86,6 +86,24 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
+        public void ShutdownMonths_AfterAnElection_ReachTheNextElectionsCondition()
+        {
+            // The in-game report (2026-11-24): an election, City Hall switched off, four months (+1 month x4), then an
+            // election that saw no shutdown. The ledger itself must carry the four months to that election.
+            var ledger = new ElectionLedger { State = S.Active };
+            ledger.OnMonth(M(2026, 7), false);
+            ledger.RecordElection(Snapshot(1), M(2026, 7), ElectionCadence.EveryYear);
+
+            for (int month = 8; month <= 11; month++)
+                Assert.True(ledger.OnMonth(M(2026, month), true).RunPoll);
+
+            var condition = ledger.Condition(hasCityHall: true, shutDown: true, efficiency: 0f);
+            Assert.Equal(4f, condition.ShutdownMonths);
+            Assert.Equal(0f, condition.EfficiencyDeficit);
+            Assert.False(condition.IsNormal);
+        }
+
+        [Fact]
         public void Demolishing_BeforeTheFoundingVote_ClearsTheSchedule()
         {
             var ledger = new ElectionLedger();

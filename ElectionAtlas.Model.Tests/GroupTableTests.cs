@@ -31,29 +31,95 @@ namespace ElectionAtlas.Model.Tests
             Assert.Equal(240, GroupKey.SlotsPerDistrict);
         }
 
-        [Fact]
-        public void FromSlots_KeepsOnlyFilledSlots_AndAveragesHappiness()
+        /// <summary>Adds members as the census does: one per (happiness, homes per cell, residents around); 0 = not measured.</summary>
+        private static void AddMembers(ref GroupSums sums, int happiness, float density, float regional, int members)
         {
-            var counts = new int[2 * GroupKey.SlotsPerDistrict];
-            var sums = new long[counts.Length];
+            for (int i = 0; i < members; i++)
+                sums.Add(happiness, density > 0f ? (float)Math.Log(density) : 0f, density > 0f,
+                    regional > 0f ? (float)Math.Log(regional) : 0f, regional > 0f);
+        }
 
+        [Fact]
+        public void FromSlots_KeepsOnlyFilledSlots_AndAveragesEachTrait()
+        {
+            var slots = new GroupSums[2 * GroupKey.SlotsPerDistrict];
             int a = GroupKey.Encode(0, AgeBand.Adult, 2, 1, JobSector.Office);
             int b = GroupKey.Encode(1, AgeBand.Elderly, 0, 3, JobSector.Retired);
-            counts[a] = 4; sums[a] = 4 * 70 + 2;   // average 70.5
-            counts[b] = 10; sums[b] = 10 * 40;
+            AddMembers(ref slots[a], 70, 4f, 160000f, 2);    // towers
+            AddMembers(ref slots[a], 71, 1f, 90000f, 2);     // row houses: happiness 70.5, homes/cell 2 (geometric)
+            AddMembers(ref slots[b], 40, 0.08f, 9000f, 9);   // detached houses
+            AddMembers(ref slots[b], 40, 0f, 0f, 1);         // a home without measurements: left out of the place averages
 
-            var table = GroupTable.FromSlots(2, counts, sums);
+            var profiles = new[] { DistrictProfile.UrbanCore, DistrictProfile.Rural };
+            var table = GroupTable.FromSlots(2, slots, profiles);
 
             Assert.Equal(2, table.Groups.Count);
             Assert.Equal(14, table.TotalVoters);
+            Assert.Equal(DistrictProfile.Rural, table.Profile(1));
+            Assert.Equal(DistrictProfile.Unknown, table.Profile(2)); // out of range
 
             var ga = table.Groups[0];
             Assert.Equal((0, AgeBand.Adult, 2, 1, JobSector.Office, 4), (ga.District, ga.Age, ga.Education, ga.WealthBand, ga.Job, ga.Count));
             Assert.Equal(70.5f, ga.AvgHappiness, 3);
+            Assert.Equal(2f, ga.AvgHousingDensity, 4);         // sqrt(4 x 1), not the plain mean 2.5
+            Assert.Equal(120000f, ga.AvgRegionalPopulation, 0); // sqrt(160,000 x 90,000)
 
             var gb = table.Groups[1];
-            Assert.Equal((1, AgeBand.Elderly, JobSector.Retired), (gb.District, gb.Age, gb.Job));
+            Assert.Equal((1, AgeBand.Elderly, JobSector.Retired, 10), (gb.District, gb.Age, gb.Job, gb.Count));
             Assert.Equal(40f, gb.AvgHappiness, 3);
+            Assert.Equal(0.08f, gb.AvgHousingDensity, 4);
+            Assert.Equal(9000f, gb.AvgRegionalPopulation, 0);
+        }
+
+        [Fact]
+        public void PlaceAverages_AreTheSame_WhetherGroupedByDistrictOrByPrecinct()
+        {
+            // One district: the same office workers, half in towers and half in houses. Grouped by district they are one
+            // group; grouped by precinct (towers, houses) they are two. Precincts will recompute group averages this way.
+            int slot = GroupKey.Encode(0, AgeBand.Adult, 3, 2, JobSector.Office);
+            var district = new GroupSums[GroupKey.SlotsPerDistrict];
+            var precincts = new GroupSums[2 * GroupKey.SlotsPerDistrict];
+            AddMembers(ref district[slot], 60, 6f, 300000f, 30);
+            AddMembers(ref district[slot], 60, 0.09f, 40000f, 70);
+            AddMembers(ref precincts[slot], 60, 6f, 300000f, 30);
+            AddMembers(ref precincts[GroupKey.SlotsPerDistrict + slot], 60, 0.09f, 40000f, 70);
+
+            var byDistrict = GroupTable.FromSlots(1, district);
+            var byPrecinct = GroupTable.FromSlots(2, precincts);
+
+            // The city's average, which the place terms are measured from, doesn't depend on the grouping, and nor do the
+            // centres the inferred culture moves it to.
+            Assert.Equal(byDistrict.Traits.LogHousingDensity, byPrecinct.Traits.LogHousingDensity, 5);
+            Assert.Equal(byDistrict.Traits.LogRegionalPopulation, byPrecinct.Traits.LogRegionalPopulation, 5);
+            var culture = new LeanWeights { HousingCenter = 0.3f, HousingCulture = 0.4f, RegionalCenter = 60000f, RegionalCulture = 0.4f };
+            Assert.Equal(PlaceCenters.Of(culture, byDistrict.Traits).LogHousingDensity, PlaceCenters.Of(culture, byPrecinct.Traits).LogHousingDensity, 5);
+            Assert.Equal(PlaceCenters.Of(culture, byDistrict.Traits).LogRegionalPopulation, PlaceCenters.Of(culture, byPrecinct.Traits).LogRegionalPopulation, 5);
+
+            // The district group sits exactly at its members' mean on the log scale, between the two precincts.
+            var g = byDistrict.Groups[0];
+            Assert.Equal((float)(0.3 * Math.Log(6) + 0.7 * Math.Log(0.09)), g.LogHousingDensity, 5);
+            Assert.Equal(6f, byPrecinct.Groups[0].AvgHousingDensity, 3);
+            Assert.Equal(0.09f, byPrecinct.Groups[1].AvgHousingDensity, 4);
+        }
+
+        [Fact]
+        public void Traits_AreTheVoterWeightedAverageOnTheLogScale()
+        {
+            var table = new GroupTable(1, new[]
+            {
+                TestCity.Group(count: 300, housingDensity: 4f, regionalPopulation: 100000f),
+                TestCity.Group(count: 100, housingDensity: 0.25f, regionalPopulation: 10000f, education: 3),
+            });
+
+            // ln: (300 x ln 4 + 100 x ln 0.25) / 400 = 0.5 ln 4, so the geometric mean is 2.
+            Assert.Equal(2f, table.Traits.HousingDensity, 3);
+            Assert.Equal((float)Math.Exp((3 * Math.Log(100000) + Math.Log(10000)) / 4), table.Traits.RegionalPopulation, 0);
+        }
+
+        [Fact]
+        public void Constructor_NeedsOneProfilePerDistrict()
+        {
+            Assert.Throws<ArgumentException>(() => new GroupTable(2, new[] { TestCity.Group() }, new[] { DistrictProfile.Urban }));
         }
 
         [Fact]

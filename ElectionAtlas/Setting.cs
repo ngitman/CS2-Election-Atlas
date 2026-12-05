@@ -6,7 +6,7 @@ using Game.Settings;
 
 namespace ElectionAtlas
 {
-    // ElectionCadence, GoverningRule, TurnoutPreset and PartyLineup live in ElectionAtlas.Model, which reads them.
+    // ElectionCadence, GoverningRule and TurnoutPreset live in ElectionAtlas.Model, which reads them.
     [FileLocation(Mod.Id)]
 #if DEV_TOOLS
     [SettingsUIGroupOrder(kScheduleGroup, kRulesGroup, kSaveGroup, kDebugGroup)]
@@ -51,34 +51,39 @@ namespace ElectionAtlas
         [SettingsUISection(kSection, kRulesGroup)]
         public TurnoutPreset TurnoutPreset { get; set; }
 
-        // Retain the old setting so existing players start the editor from their selected preset.
-        [SettingsUIHidden]
-        public PartyLineup PartyLineup { get; set; }
+        [SettingsUISection(kSection, kRulesGroup)]
+        public PlaceEffects PlaceEffects { get; set; }
 
+        /// <summary>
+        /// The default party lineup for new cities and for saves from before per-city lineups (format v4); each city
+        /// keeps its own in its save (ElectionLedger.Parties). Its name is from when this was the only lineup, so the
+        /// lineup players already had becomes their default.
+        /// </summary>
         [SettingsUIHidden]
         public string CustomPartyLineup { get; set; }
 
         internal static readonly Party[] TwoPartyPreset = SampleParties.Two();
         internal static readonly Party[] FourPartyPreset = SampleParties.Four();
         private string m_ReadPartyLineup;
-        private Party[] m_CustomParties;
+        private Party[] m_DefaultParties;
 
-        internal Party[] GetParties()
+        /// <summary>The default lineup for new cities: the saved one, or two parties when none is saved.</summary>
+        internal Party[] DefaultParties()
         {
             if (!string.Equals(CustomPartyLineup, m_ReadPartyLineup, StringComparison.Ordinal))
             {
                 m_ReadPartyLineup = CustomPartyLineup;
-                m_CustomParties = null;
+                m_DefaultParties = null;
                 if (!string.IsNullOrEmpty(m_ReadPartyLineup))
                 {
-                    try { m_CustomParties = PartyLineupSettings.ReadSaved(m_ReadPartyLineup); }
-                    catch (FormatException ex) { Mod.Log.Warn($"Using the default party lineup. {ex.Message}"); }
+                    try { m_DefaultParties = PartyLineupSettings.ReadSaved(m_ReadPartyLineup); }
+                    catch (FormatException ex) { Mod.Log.Warn($"Using two parties as the default lineup. {ex.Message}"); }
                 }
             }
-            return m_CustomParties ?? (PartyLineup == PartyLineup.FourParties ? FourPartyPreset : TwoPartyPreset);
+            return m_DefaultParties ?? TwoPartyPreset;
         }
 
-        internal void SaveParties(Party[] parties)
+        internal void SaveDefaultParties(Party[] parties)
         {
             string previous = CustomPartyLineup;
             CustomPartyLineup = PartyLineupSettings.Write(parties);
@@ -105,7 +110,7 @@ namespace ElectionAtlas
             ElectionNotifications = true;
             GoverningRule = GoverningRule.PopularVote;
             TurnoutPreset = TurnoutPreset.UsGeneral;
-            PartyLineup = PartyLineup.TwoParties;
+            PlaceEffects = PlaceEffects.On;
             CustomPartyLineup = null;
             SaveElectionData = true;
 #if DEV_TOOLS

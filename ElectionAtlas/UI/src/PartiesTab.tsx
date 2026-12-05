@@ -96,10 +96,11 @@ const LineupEditor = ({ editor, governingId }: { editor: PartyEditorState; gover
     change(remaining);
     setSelectedKey(remaining[0].key);
   };
-  const save = () => {
+  /** "saveParties" makes the draft this city's lineup; "saveDefaultParties" makes it the default for new cities. */
+  const submit = (action: "saveParties" | "saveDefaultParties") => {
     setShowMessage(true);
     const lineup = draft.map(({ id, name, color, economic, social }) => ({ id, name, color, economic, social }));
-    trigger(GROUP, "saveParties", editor.revision, JSON.stringify(lineup));
+    trigger(GROUP, action, editor.revision, JSON.stringify(lineup));
   };
 
   return (
@@ -157,7 +158,12 @@ const LineupEditor = ({ editor, governingId }: { editor: PartyEditorState; gover
         <Btn label="Four parties" onClick={() => selectPreset(editor.fourPartyPreset)} />
         <div className="ea-party-editor__spacer" />
         <Btn label="Discard edits" disabled={!dirty} onClick={() => selectPreset(editor.parties)} />
-        <Btn label="Save lineup" primary disabled={!dirty} onClick={save} />
+        <Btn label="Save lineup" primary disabled={!dirty} onClick={() => submit("saveParties")} />
+      </div>
+      <div className="ea-party-editor__actions ea-party-editor__default">
+        <span className="ea-muted ea-small">Each city keeps its own parties.</span>
+        <div className="ea-party-editor__spacer" />
+        <Btn label="Use as default for new cities" onClick={() => submit("saveDefaultParties")} />
       </div>
       {showMessage && editor.message ? <div className="ea-callout ea-callout--info" role="status">{editor.message}</div> : null}
     </div>

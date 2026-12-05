@@ -49,11 +49,14 @@ namespace ElectionAtlas.Model.Tests
         public void Approval_DoesNotDriftUp_ForAVoterHalfwayBetweenTwoParties()
         {
             var table = new GroupTable(1, new[] { new VoterGroup(0, AgeBand.Adult, 2, 1, JobSector.Commercial, 100, 50f) });
-            var lean = LeanModel.Lean(table.Groups[0], Cfg.Lean);
+            var lean = LeanModel.Lean(table.Groups[0], Cfg.Lean, PlaceCenters.Of(Cfg.Lean, table.Traits), DistrictProfile.Unknown);
             var mirrorLeft = new Party("l", "L", 0, new Position(lean.Economic - 0.5f, lean.Social));
             var mirrorRight = new Party("r", "R", 0, new Position(lean.Economic + 0.5f, lean.Social));
 
-            var poll = ElectionModel.RunPoll(table, new[] { mirrorLeft, mirrorRight }, "l", Cfg);
+            // Equally far is only an even split by distance alone: directional voting would favour the party on the
+            // voter's side of the centre, so this test of the approval formula turns it off.
+            var cfg = new ModelConfig { DirectionWeight = 0f };
+            var poll = ElectionModel.RunPoll(table, new[] { mirrorLeft, mirrorRight }, "l", cfg);
 
             Assert.Equal(50f, poll.Approval, 2);
         }

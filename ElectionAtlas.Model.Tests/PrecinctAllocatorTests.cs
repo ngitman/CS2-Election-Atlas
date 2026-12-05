@@ -52,6 +52,31 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
+        public void UnderAFailingGovernment_EachPrecinctGetsItsOwnVotersBallots()
+        {
+            // The uneven reaction gives the government's own voters a different turnout from everyone else's, so the
+            // captured rates keep both. A precinct of one voter group then gets that group's own ballots.
+            var city = TestCity.Random(3, seed: 5);
+            var parties = TestCity.TwoParties;
+            var config = new ModelConfig();
+            config.Failure.Reaction = FailureReaction.Uneven;
+            var shut = new GovernmentCondition(10, 0.3f);
+            var election = ElectionModel.RunElectionWithRates(city, parties, "left", GoverningRule.PopularVote,
+                TurnoutPreset.UsGeneral, config, 11, shut);
+
+            var groups = city.Groups;
+            var alone = groups.Select((g, q) => With(g, q, g.Count)).ToArray();
+            var own = ElectionModel.RunElection(new GroupTable(alone.Length, alone), parties, "left", GoverningRule.PopularVote,
+                TurnoutPreset.UsGeneral, config, 11, shut);
+            var allocation = PrecinctAllocator.Allocate(election, alone, groups.Select(g => g.District).ToArray());
+
+            Assert.Empty(allocation.UnallocatedDistricts);
+            for (int q = 0; q < alone.Length; q++)
+            for (int p = 0; p < parties.Length; p++)
+                Assert.InRange(allocation.Returns[q].PartyVotes[p] - own.Districts[q].PartyVotes[p], -1L, 1L);
+        }
+
+        [Fact]
         public void OneVoterPrecinctsNeverTakeTwoBallots()
         {
             var group = TestCity.Group(count: 10);

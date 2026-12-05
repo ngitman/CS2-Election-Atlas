@@ -166,6 +166,8 @@ namespace ElectionAtlas.Systems
             }
 
             bool shutDown = count > 0 && best <= 0.01f;
+            if (count != CityHallCount)
+                Mod.DevLog($"City Hall count: {CityHallCount} -> {count}{(count == 0 && IsShutDown ? " (shutdown cleared)" : "")}");
             if (count > 0 && (shutDown != IsShutDown || switchedOff != SwitchedOff))
                 Mod.Log.Info($"City Hall: efficiency {best:P0}{(switchedOff ? ", switched off" : "")}{(shutDown ? " -> government shutdown" : "")}");
 

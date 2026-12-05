@@ -47,6 +47,19 @@ namespace ElectionAtlas.Model
         Fast,
     }
 
+    /// <summary>Whether where voters live shapes how they vote (a player setting).</summary>
+    public enum PlaceEffects
+    {
+        /// <summary>
+        /// Denser neighbourhoods lean left and sprawling or remote ones right, and a whole city leans by how built-up and
+        /// big it is compared with a typical city, on top of who its voters are.
+        /// </summary>
+        On,
+
+        /// <summary>Only who voters are counts: age, education, wealth and job.</summary>
+        Off,
+    }
+
     /// <summary>The real-world turnout pattern the simulation is calibrated to.</summary>
     public enum TurnoutPreset
     {
@@ -62,12 +75,5 @@ namespace ElectionAtlas.Model
         EveryYear,
         EveryTwoYears,
         EveryFourYears,
-    }
-
-    /// <summary>The test party lineup used until the party editor exists.</summary>
-    public enum PartyLineup
-    {
-        TwoParties,
-        FourParties,
     }
 }

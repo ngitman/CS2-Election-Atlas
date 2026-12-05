@@ -15,9 +15,16 @@ namespace ElectionAtlas
 
         public static Setting Settings { get; private set; }
 
+        /// <summary>
+        /// A routine progress line for Debug builds only. Release builds drop the call, its message formatting included,
+        /// so they log only load and save summaries, elections, government changes, warnings and errors.
+        /// </summary>
+        [System.Diagnostics.Conditional("DEV_TOOLS")]
+        internal static void DevLog(string message) => Log.Info(message);
+
         public void OnLoad(UpdateSystem updateSystem)
         {
-            Log.Info($"{Id} loading");
+            DevLog($"{Id} loading");
 
             if (GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset))
                 Log.Info($"Mod asset at {asset.path}");
@@ -34,8 +41,12 @@ namespace ElectionAtlas
             // Always registered; the "Save election data" setting decides at save time whether the data is written.
             updateSystem.UpdateAt<ElectionStoreSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<ElectionsUISystem>(SystemUpdatePhase.UIUpdate);
-            // "Election" section in the game's own info panel when a district is selected in the city.
+            // "Election" section in the game's own info panel when a district is selected in the city, and "Precinct"
+            // when anything is selected while the map shows precincts.
             updateSystem.UpdateAt<DistrictElectionSection>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateAt<PrecinctElectionSection>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateBefore<PrecinctPickSystem, Game.UI.InGame.SelectedInfoUISystem>(SystemUpdatePhase.UIUpdate);
+            updateSystem.UpdateAfter<KeepCameraSystem, Game.UI.InGame.SelectedInfoUISystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateAt<ElectionMapSystem>(SystemUpdatePhase.UIUpdate);
 
 #if DEV_TOOLS
@@ -55,7 +66,7 @@ namespace ElectionAtlas
 
         public void OnDispose()
         {
-            Log.Info($"{Id} disposing");
+            DevLog($"{Id} disposing");
             if (Settings != null)
             {
                 Settings.UnregisterInOptionsUI();

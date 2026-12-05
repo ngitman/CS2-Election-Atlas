@@ -53,9 +53,11 @@ namespace ElectionAtlas.Model.Tests
             JobSector job = JobSector.Commercial,
             int count = 100,
             float happiness = 50f,
-            int district = 0)
+            int district = 0,
+            float housingDensity = 0f,
+            float regionalPopulation = 0f)
         {
-            return new VoterGroup(district, age, education, wealth, job, count, happiness);
+            return new VoterGroup(district, age, education, wealth, job, count, happiness, housingDensity, regionalPopulation);
         }
     }
 }
