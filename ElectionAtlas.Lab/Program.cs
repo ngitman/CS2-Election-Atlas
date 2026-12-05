@@ -28,19 +28,35 @@ namespace ElectionAtlas.Lab
                        turnout, then the count, N districts per wave (default 1)
   --day-json FILE      with --day: writes the last Election Day as JSON
   --parties 2|4        test party lineup (default 2)
+  --lineup FILE        a lineup instead of the test ones: the game's settings file
+                      (ElectionAtlas.coc in the game's user data folder), or one
+                      'Name,economic,social' line per party (axes -1..+1)
   --preset NAME        UsMunicipal | UsGeneral | UkGeneral | Nordic (default UsGeneral)
   --rule NAME          PopularVote | MostDistricts (default PopularVote)
   --incumbent ID       governing party id, e.g. left (default: nobody)
   --elections N        run N elections in a row, each incumbent the last winner (default 1)
   --seed N             seed for the first election (default 1)
-  --demographics       show the voter mix by district
-  --lean-weights FILE  compare the default lean with name=value overrides
+  --shutdown-months N  compare the election with the government working and failing:
+                      City Hall shut down N months this term (needs --incumbent)
+  --efficiency-gap G   the same, with City Hall at 1 - G efficiency (0 to 1)
+                      shows the governing party's share, turnout and winner by
+                      district, working → uniform → uneven reaction
+  --loyalty-scale X    with a failing government: the uneven reaction's
+  --stay-home X        coefficients (FailureWeights), instead of the defaults
+  --mobilization X
+  --demographics       show the voter mix by district, with where voters live
+  --lean-weights FILE  compare the default lean with name=value overrides of any
+                      LeanWeights field (demographics, Housing*, Regional*, Profile*)
+  --direction D        compare with directional voting at strength D
+                      (ModelConfig.DirectionWeight; voters also lean toward
+                      parties on their own side)
+  --distance-weight K  compare with k, how strongly voters stick to the nearest party
+  --profile-strength S compare with the district-profile residual at strength S
+                      (on top of --lean-weights, if given)
                       both runs use the same parties, incumbent, preset and seed
-  --profiles FILE      compare elections with district-profile effects
-                      use the export's # district indices, e.g. 0=UrbanCore
-  --profile-strength S with --profiles: multiplies the lean offsets (default 1)
-                      profiles: UrbanCore | Urban | Suburban | Rural | Industrial | Business | Unknown
-                      both runs use the baseline incumbent and citywide turnout target";
+  --profiles FILE      district profiles, replacing the CSV's (v1 CSVs have none):
+                      the export's # district indices, e.g. 0=UrbanCore
+                      profiles: UrbanCore | Urban | Suburban | Rural | Industrial | Business | Unknown";
 
         private static int Main(string[] args)
         {
@@ -114,19 +130,34 @@ namespace ElectionAtlas.Lab
             using (var reader = File.OpenText(path))
                 table = GroupTableCsv.Read(reader, out names, out source);
 
-            var parties = SampleParties.Get(partyCount);
+            string lineupPath = Get(opts, "lineup", null);
+            var parties = lineupPath != null ? ReadLineup(lineupPath) : SampleParties.Get(partyCount);
             var cfg = new ModelConfig();
-            string leanPath = Get(opts, "lean-weights", null);
-            var tuned = leanPath == null ? null : new ModelConfig { Lean = DemographicCalibration.ReadWeights(leanPath) };
             int outside = names[^1] == DistrictInfo.OutsideName ? names.Length - 1 : -1;
             string profilePath = Get(opts, "profiles", null);
-            float strength = float.Parse(Get(opts, "profile-strength", "1"), CultureInfo.InvariantCulture);
-            var experiment = profilePath == null ? null : new ProfileExperiment(table, profilePath, outside, strength);
+            if (profilePath != null)
+                table = new GroupTable(table.DistrictCount, table.Groups, DemographicCalibration.ReadProfiles(table.DistrictCount, profilePath, outside));
+
+            string leanPath = Get(opts, "lean-weights", null);
+            string strengthOpt = Get(opts, "profile-strength", null);
+            string directionOpt = Get(opts, "direction", null);
+            string distanceOpt = Get(opts, "distance-weight", null);
+            ModelConfig tuned = null;
+            if (leanPath != null || strengthOpt != null || directionOpt != null || distanceOpt != null)
+            {
+                tuned = new ModelConfig { Lean = leanPath != null ? DemographicCalibration.ReadWeights(leanPath) : new LeanWeights() };
+                if (strengthOpt != null) tuned.Lean.ProfileStrength = float.Parse(strengthOpt, CultureInfo.InvariantCulture);
+                if (directionOpt != null) tuned.DirectionWeight = float.Parse(directionOpt, CultureInfo.InvariantCulture);
+                if (distanceOpt != null) tuned.DistanceWeight = float.Parse(distanceOpt, CultureInfo.InvariantCulture);
+            }
+
+            var failure = FailureExperiment.From(opts);
 
             Console.WriteLine($"City: {Path.GetFileName(path)}{(source != null ? $" ({source})" : "")}");
             Console.WriteLine($"{table.TotalVoters:N0} voters in {table.Groups.Count:N0} groups, {table.DistrictCount} districts");
             Console.WriteLine($"Parties: {string.Join(", ", parties.Select(p => $"{p.Name} {p.Position}"))} · {preset} · {rule}");
             if (opts.ContainsKey("demographics")) DemographicCalibration.PrintMix(table, names);
+            if (tuned != null) DemographicCalibration.PrintCulture(table, tuned.Lean);
 
             var poll = ElectionModel.RunPoll(table, parties, incumbent, cfg);
             Console.WriteLine($"Poll before: approval {poll.Approval:0.0} · {string.Join(" · ", parties.Select((p, i) => $"{p.Name} {poll.Intention[i]:P1}"))}");
@@ -151,13 +182,9 @@ namespace ElectionAtlas.Lab
                 if (tuned != null)
                 {
                     var adjusted = ElectionModel.RunElection(table, parties, incumbent, rule, preset, tuned, result.Seed, outsideDistrict: outside);
-                    DemographicCalibration.PrintComparison(result, adjusted, parties, names);
+                    DemographicCalibration.PrintComparison(result, adjusted, parties, table, names, outside);
                 }
-                if (experiment != null)
-                {
-                    var adjusted = experiment.Run(result, parties, incumbent, rule, preset);
-                    PrintProfileComparison(result, adjusted, experiment.Profiles, parties, names, outside);
-                }
+                failure?.Print(table, parties, incumbent, rule, preset, result.Seed, names, outside);
                 incumbent = result.GoverningPartyId;
             }
 
@@ -185,36 +212,6 @@ namespace ElectionAtlas.Lab
             }
         }
 
-        private static void PrintProfileComparison(ElectionResult baseline, DistrictResult[] adjusted, DistrictProfile[] profiles,
-            IReadOnlyList<Party> parties, string[] names, int outside)
-        {
-            long total = adjusted.Sum(d => d.Votes);
-            double turnout = baseline.Eligible > 0 ? (double)total / baseline.Eligible : 0;
-            Console.WriteLine($"  With profiles: citywide turnout {turnout:P2} ({PointChange(baseline.Turnout, turnout)})");
-            for (int p = 0; p < parties.Count; p++)
-            {
-                int party = p;
-                double share = total > 0 ? (double)adjusted.Sum(d => d.PartyVotes[party]) / total : 0;
-                int seats = adjusted.Count(d => d.District != outside && d.WinnerIndex == party);
-                Console.WriteLine($"    {parties[p].Name}: {baseline.Shares[p]:P2} → {share:P2} ({PointChange(baseline.Shares[p], share)}), districts {baseline.DistrictsWon[p]} → {seats}");
-            }
-
-            int nameWidth = Math.Max(10, names.Max(n => n.Length));
-            Console.WriteLine($"    {"District".PadRight(nameWidth)}  {"Profile",-12}  {"Turnout Δ",11}  Winner and margin");
-            foreach (var d in adjusted.Where(d => d.Eligible > 0 && d.District != outside))
-            {
-                var before = baseline.Districts[d.District];
-                var profile = profiles[d.District];
-                string label = profile == DistrictProfile.Unknown ? "Unknown" : DistrictProfiles.Label(profile);
-                string priorWinner = before.WinnerIndex >= 0 ? parties[before.WinnerIndex].Name : "—";
-                string winner = d.WinnerIndex >= 0 ? parties[d.WinnerIndex].Name : "—";
-                string winners = priorWinner == winner ? winner : $"{priorWinner} → {winner}";
-                Console.WriteLine($"    {names[d.District].PadRight(nameWidth)}  {label,-12}  {PointChange(before.Turnout, d.Turnout),11}  {winners} · {before.Margin:P2} → {d.Margin:P2}");
-            }
-        }
-
-        private static string PointChange(double before, double after) => $"{(after - before) * 100:+0.00;-0.00;0.00} pp";
-
         /// <summary>A made-up city with poor industrial districts and rich office districts, for trying the tool.</summary>
         private static void WriteSampleCity(string path)
         {
@@ -241,6 +238,41 @@ namespace ElectionAtlas.Lab
 
             using (var writer = File.CreateText(path))
                 GroupTableCsv.Write(writer, new GroupTable(names.Length, groups), names, "synthetic sample city");
+        }
+
+        /// <summary>
+        /// A party lineup: the one saved in the game's settings file (ElectionAtlas.coc), read by the Model's own parser,
+        /// or "Name,economic,social" lines for trying lineups.
+        /// </summary>
+        private static Party[] ReadLineup(string path)
+        {
+            string text = File.ReadAllText(path);
+            int start = text.IndexOf('{');
+            if (start < 0)
+            {
+                uint[] colors = { 0xCC3333, 0x3355CC, 0x2E9E5B, 0xE5A50A, 0x8E44AD, 0x7F8C8D };
+                var parties = new List<Party>();
+                foreach (string raw in text.Split('\n'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith('#')) continue;
+                    var f = line.Split(',');
+                    if (f.Length != 3 || !float.TryParse(f[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float economic)
+                        || !float.TryParse(f[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float social))
+                        throw new FormatException($"{path}: expected Name,economic,social lines, got '{line}'.");
+                    string name = f[0].Trim();
+                    parties.Add(new Party(name.ToLowerInvariant().Replace(' ', '-'), name, colors[parties.Count % colors.Length], new Position(economic, social)));
+                }
+                if (parties.Count < 2) throw new FormatException($"{path}: a lineup needs at least 2 parties.");
+                return parties.ToArray();
+            }
+
+            using (var doc = System.Text.Json.JsonDocument.Parse(text.Substring(start)))
+            {
+                if (!doc.RootElement.TryGetProperty("CustomPartyLineup", out var lineup) || lineup.ValueKind != System.Text.Json.JsonValueKind.String)
+                    throw new FormatException($"{path}: no saved party lineup (CustomPartyLineup).");
+                return PartyLineupSettings.ReadSaved(lineup.GetString());
+            }
         }
 
         private static string ResolveCity(string arg)

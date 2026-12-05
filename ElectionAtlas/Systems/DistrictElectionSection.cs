@@ -15,6 +15,7 @@ namespace ElectionAtlas.Systems
     {
         private ElectionSystem m_Elections;
         private ElectionsUISystem m_ElectionUI;
+        private PrecinctElectionSection m_Precincts;
         private DistrictView m_View;
         private ElectionSnapshot m_Election;
         private string m_GoverningName;
@@ -27,6 +28,7 @@ namespace ElectionAtlas.Systems
             base.OnCreate();
             m_Elections = World.GetOrCreateSystemManaged<ElectionSystem>();
             m_ElectionUI = World.GetOrCreateSystemManaged<ElectionsUISystem>();
+            m_Precincts = World.GetOrCreateSystemManaged<PrecinctElectionSection>();
             m_InfoUISystem.AddMiddleSection(this);
         }
 
@@ -47,6 +49,7 @@ namespace ElectionAtlas.Systems
             base.OnUpdate();
             visible = selectedEntity != Unity.Entities.Entity.Null
                 && !m_ElectionUI.ReplayActive
+                && !m_Precincts.StandsForPrecinct(selectedEntity) // the panel shows the clicked precinct's result instead
                 && EntityManager.HasComponent<District>(selectedEntity)
                 && (m_Elections.Ledger.Archive.Count > 0 || m_Elections.Ledger.Polls.Count > 0);
         }

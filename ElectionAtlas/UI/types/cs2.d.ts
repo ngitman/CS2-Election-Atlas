@@ -1,5 +1,5 @@
 // Minimal type shims for the game's UI modules, covering only what this mod uses.
-// Prop names were checked against the game's own UI bundle (game 1.6.4).
+// Prop names were checked against the game's own UI bundle (game 1.7.0).
 // The modding toolchain ships full typings; switch to those once it is installed.
 
 declare module "cs2/modding" {

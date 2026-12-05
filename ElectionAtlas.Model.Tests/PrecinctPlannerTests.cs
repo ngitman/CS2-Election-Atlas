@@ -212,6 +212,61 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
+        public void RefiningShortensTheBordersAndKeepsTheLimits()
+        {
+            foreach (string fixture in new[] { "grid", "L shape", "k = 32" })
+            {
+                var (graph, settings) = Fixtures[fixture]();
+                long refined = 0, drawn = 0;
+                for (ulong seed = 1; seed <= 5; seed++)
+                {
+                    settings.Refine = false;
+                    var before = PrecinctPlanner.Plan(graph, settings, seed);
+                    settings.Refine = true;
+                    var after = PrecinctPlanner.Plan(graph, settings, seed);
+                    CheckPlan(graph, after, true);
+                    Assert.Equal(before.Precincts.Length, after.Precincts.Length);
+                    Assert.True(after.Districts.Sum(d => d.SizeViolations) <= before.Districts.Sum(d => d.SizeViolations));
+                    drawn += before.CutWeight;
+                    refined += after.CutWeight;
+                }
+                Assert.True(refined < drawn * 95 / 100, $"{fixture}: {refined} after refining, {drawn} before");
+            }
+        }
+
+        [Fact]
+        public void LinesFollowStreetsRatherThanCutBlocks()
+        {
+            // Blocks of about 360 voters in chunks of up to 150: with a block cut priced like any street, lines run through
+            // blocks; at the default price they stay on the streets.
+            int cheap = 0, priced = 0;
+            foreach (int chunkCut in new[] { 10, new BlockSettings().ChunkCut })
+            {
+                var b = new PrecinctInputBuilder();
+                int d = b.District("D", -50, -50, 1000, 1000);
+                Grid(b, 10, 10, 90);
+                var sofar = b.Build();
+                HomesAlongEveryEdge(b, sofar, 3, 30, (x, z) => d);
+                var graph = BlockGraph.Build(b.Build(), new BlockSettings { ChunkVoters = 150, ChunkCut = chunkCut });
+                Assert.True(graph.Stats.ChunkUnits > 0);
+                for (ulong seed = 1; seed <= 4; seed++)
+                {
+                    var plan = PrecinctPlanner.Plan(graph, new PlanSettings { CapOverride = 4000 }, seed);
+                    int split = 0;
+                    for (int f = 0; f < graph.FaceCount; f++)
+                    {
+                        if (graph.FaceIsRing[f]) continue;
+                        var owners = new HashSet<int>();
+                        for (int i = graph.FaceFirst[f]; i < graph.FaceFirst[f + 1]; i++) owners.Add(plan.UnitPrecinct[graph.UnitOf[graph.FaceHalfEdges[i]]]);
+                        if (owners.Count > 1) split++;
+                    }
+                    if (chunkCut == 10) cheap += split; else priced += split;
+                }
+            }
+            Assert.True(priced * 4 < cheap, $"{priced} blocks split at the default price, {cheap} at a street's");
+        }
+
+        [Fact]
         public void DifferentSeedsGiveDifferentRandomPlans()
         {
             var (graph, settings) = Fixtures["grid"]();

@@ -51,6 +51,7 @@ namespace ElectionAtlas.Systems
             BindPartyEditor();
             BindReplay();
             BindLiveElection();
+            BindPrecinctMap();
 #if !DEV_TOOLS
             AddBinding(new ValueBinding<bool>(kGroup, "devTools", false));
             AddBinding(new ValueBinding<string>(kGroup, "devStatus", ""));
@@ -64,7 +65,7 @@ namespace ElectionAtlas.Systems
             AddBinding(new TriggerBinding(kGroup, "showMap", () => m_MapView.Update(true)));
             AddBinding(new TriggerBinding(kGroup, "hideMap", () => m_MapView.Update(false)));
 
-            Mod.Log.Info("Elections UI bindings registered");
+            Mod.DevLog("Elections UI bindings registered");
         }
 
         protected override void OnDestroy()
@@ -79,6 +80,7 @@ namespace ElectionAtlas.Systems
             ClosePanel();
             EndReplay(); // a live Election Day survives closing the panel, but not leaving the city
             ClearElectionNotice();
+            ResetPrecinctMap();
 #if DEV_TOOLS
             ResetDevClock();
 #endif

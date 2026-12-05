@@ -40,6 +40,12 @@ namespace ElectionAtlas.Model.Precincts
 
         public int PlansToTry = 16;
         public int MaxAttempts = 50;
+
+        /// <summary>Random mode: improve the kept plan's shapes by re-splitting neighbouring precincts (<see cref="PrecinctRefiner"/>).</summary>
+        public bool Refine = true;
+
+        /// <summary>How much a spread-out precinct costs against its border: tenths per metre, like the cut weights.</summary>
+        public int SpreadWeight = 10;
         public int MaxPrecinctsPerDistrict = 32;
 
         /// <summary>Optional minimum average area in square metres, used to size the district's precinct plan.</summary>
@@ -117,6 +123,9 @@ namespace ElectionAtlas.Model.Precincts
         public int RelaxationsAllPlans, LastResortsAllPlans;
         public int TreesDrawn;
 
+        /// <summary>Random mode: neighbouring pairs re-split and single units moved while improving the kept plan.</summary>
+        public int Resplits, UnitMoves;
+
         /// <summary>Polling place mode: centers dropped and the piece re-planned because their catchment came out under the
         /// minimum (a center reached only through another center's unit).</summary>
         public int StarvedCenters;
@@ -140,5 +149,31 @@ namespace ElectionAtlas.Model.Precincts
         public readonly List<string> Log = new List<string>();
         public long CutWeight;
         public double Ms;
+
+        /// <summary>
+        /// Moves units to other precincts of their district, keeping the voter and unit counts right; centroids and
+        /// numbers stay as drawn. The map's shapes ask for this when a stray piece with homes joins the precinct around
+        /// it (<see cref="PrecinctShapes.UnitMoves"/>), so apply them before allocating votes.
+        /// </summary>
+        public void MoveUnits(BlockGraph graph, IReadOnlyList<UnitMove> moves)
+        {
+            foreach (var move in moves)
+            {
+                int from = UnitPrecinct[move.Unit];
+                if (from < 0 || from == move.To) continue;
+                int voters = graph.Units[move.Unit].Voters;
+                Precincts[from].Voters -= voters;
+                Precincts[from].Units--;
+                Precincts[move.To].Voters += voters;
+                Precincts[move.To].Units++;
+                UnitPrecinct[move.Unit] = move.To;
+            }
+        }
+    }
+
+    /// <summary>A unit that belongs in another precinct: see <see cref="PrecinctPlan.MoveUnits"/>.</summary>
+    public struct UnitMove
+    {
+        public int Unit, To;
     }
 }

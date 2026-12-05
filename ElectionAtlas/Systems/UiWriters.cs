@@ -140,6 +140,33 @@ namespace ElectionAtlas.Systems
             w.TypeEnd();
         }
 
+        /// <summary>The map legend's precinct layer: whether there's a precinct map to switch to, and what it shows.</summary>
+        public static void PrecinctMap(this IJsonWriter w, PrecinctMapPreview preview, bool showing)
+        {
+            w.TypeBegin("ElectionAtlas.PrecinctMap");
+            w.Prop("available", preview != null);
+            w.Prop("showing", showing && preview != null);
+            w.Prop("title", preview?.Title);
+            w.Prop("note", preview?.Note);
+            w.Prop("precincts", preview?.Precincts ?? 0);
+            w.PropertyName("parties");
+            int count = preview?.Parties?.Length ?? 0;
+            w.ArrayBegin((uint)count);
+            for (int i = 0; i < count; i++)
+            {
+                var p = preview.Parties[i];
+                w.TypeBegin("ElectionAtlas.PrecinctMapParty");
+                w.Prop("id", p.Id);
+                w.Prop("name", p.Name);
+                w.PropColor("color", p.Color);
+                w.Prop("share", p.Share);
+                w.Prop("won", p.Won);
+                w.TypeEnd();
+            }
+            w.ArrayEnd();
+            w.TypeEnd();
+        }
+
         public static void ElectionDayReplay(this IJsonWriter w, ElectionNightPlayback play, bool sample)
         {
             var snapshot = play.Night.Snapshot;

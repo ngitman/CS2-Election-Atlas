@@ -24,35 +24,22 @@ namespace ElectionAtlas.Lab
             int D = g.Input.Districts.Length, P = plan.Precincts.Length, S = GroupKey.SlotsPerDistrict;
             if (D == 0 || P == 0) return m;
             // Use the full census for the district election, even if the plan cannot place a home.
-            var dCount = new int[(D + 1) * S]; var dHappy = new long[(D + 1) * S];
+            var dSums = new GroupSums[(D + 1) * S];
             foreach (var home in g.Input.Homes)
             {
                 int d = home.District >= 0 ? home.District : D;
                 for (int i = 0; i < home.SlotCount; i++)
                 {
                     var slot = g.Input.Slots[home.FirstSlot + i];
-                    dCount[d * S + slot.Slot] += slot.Count;
-                    dHappy[d * S + slot.Slot] += slot.HappinessSum;
+                    dSums[d * S + slot.Slot].Count += slot.Count;
+                    dSums[d * S + slot.Slot].Happiness += slot.HappinessSum;
                 }
             }
-            var pCount = new int[P * S]; var pHappy = new long[P * S];
-            for (int u = 0; u < g.Units.Length; u++)
-            {
-                var unit = g.Units[u];
-                int q = plan.UnitPrecinct[u];
-                if (unit.District < 0 || q < 0) continue;
-                for (int i = 0; i < unit.SlotCount; i++)
-                {
-                    var sc = g.UnitSlots[unit.FirstSlot + i];
-                    pCount[q * S + sc.Slot] += sc.Count; pHappy[q * S + sc.Slot] += sc.HappinessSum;
-                }
-            }
-
             var cfg = new ModelConfig();
-            var election = ElectionModel.RunElectionWithRates(GroupTable.FromSlots(D + 1, dCount, dHappy),
+            var election = ElectionModel.RunElectionWithRates(GroupTable.FromSlots(D + 1, dSums),
                 parties, null, GoverningRule.PopularVote, TurnoutPreset.UsGeneral, cfg, seed, outsideDistrict: D);
             var byDistrict = election.Result;
-            var precinctTable = GroupTable.FromSlots(P, pCount, pHappy);
+            var precinctTable = PrecinctAllocator.CensusByPrecinct(g, plan);
             var allocationTime = Stopwatch.StartNew();
             var allocation = PrecinctAllocator.Allocate(election, precinctTable.Groups, plan.Precincts.Select(q => q.District).ToArray());
             allocationTime.Stop();

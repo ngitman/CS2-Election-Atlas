@@ -60,6 +60,7 @@
 		<Reference Include="Unity.Burst"><Private>false</Private></Reference>
 		<Reference Include="Unity.Collections"><Private>false</Private></Reference>
 		<Reference Include="Unity.Entities"><Private>false</Private></Reference>
+		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
 		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
 	</ItemGroup>
 
@@ -119,6 +120,19 @@
 		<!-- Unity's IL postprocessor reads the managed PDB during the build. Keep symbols in bin, outside the upload. -->
 		<Delete Files="$(DeployDir)\ElectionAtlas.pdb;$(DeployDir)\ElectionAtlas.Model.pdb;$(DeployDir)\ElectionAtlas_win_x86_64.pdb" />
 		<Copy SourceFiles="$(MSBuildProjectDirectory)\..\LICENSE" DestinationFolder="$(DeployDir)" />
+	</Target>
+
+	<!--
+		Publishing (Properties\PublishProfiles; the Paradox Mods listing already exists, so a release is a new version):
+		  dotnet publish ElectionAtlas\ElectionAtlas.csproj -c Release -p:PublishProfile=PublishNewVersion
+		UpdatePublishedConfiguration changes only the listing's text and thumbnail. The toolchain's ModPublisher targets
+		.NET 6, like the post processor, so this replaces the Mod.targets target of the same name to add the same
+		DOTNET_ROLL_FORWARD=Major. DependsOnTargets keeps it after ModPublisherConfig, which builds the arguments.
+	-->
+	<Target Name="RunModPublisher" AfterTargets="Publish" DependsOnTargets="ModPublisherConfig" Condition="'$(HasModToolchain)' == 'true'">
+		<Error Condition="!Exists('$(ModPublisherPath)')" Text="Mod publisher not found, please check the path: $(ModPublisherPath)" />
+		<Message Text="Run mod publisher: $(ModPublisherArgs)" Importance="high" />
+		<Exec Command="$(ModPublisherArgs)" LogStandardErrorAsError="true" EnvironmentVariables="DOTNET_ROLL_FORWARD=Major" />
 	</Target>
 
 	<!-- The official publisher uploads the whole content folder. Keep symbols, logs, saves and scratch files out. -->

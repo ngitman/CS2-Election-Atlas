@@ -78,8 +78,8 @@ namespace ElectionAtlas.Model.Tests
             // Two small rich districts vote Right; one huge poor district votes Left.
             var table = new GroupTable(3, new[]
             {
-                new VoterGroup(0, AgeBand.Adult, 4, 3, JobSector.Office, 200, 50f),
-                new VoterGroup(1, AgeBand.Adult, 4, 3, JobSector.Office, 200, 50f),
+                new VoterGroup(0, AgeBand.Adult, 2, 3, JobSector.Commercial, 200, 50f),
+                new VoterGroup(1, AgeBand.Adult, 2, 3, JobSector.Commercial, 200, 50f),
                 new VoterGroup(2, AgeBand.Adult, 0, 0, JobSector.Unemployed, 5000, 50f),
             });
 
@@ -96,7 +96,7 @@ namespace ElectionAtlas.Model.Tests
         {
             var table = new GroupTable(2, new[]
             {
-                new VoterGroup(0, AgeBand.Adult, 4, 3, JobSector.Office, 200, 50f),
+                new VoterGroup(0, AgeBand.Adult, 2, 3, JobSector.Commercial, 200, 50f),
                 new VoterGroup(1, AgeBand.Adult, 0, 0, JobSector.Unemployed, 5000, 50f),
             });
 
@@ -114,7 +114,7 @@ namespace ElectionAtlas.Model.Tests
             var table = new GroupTable(2, new[]
             {
                 new VoterGroup(0, AgeBand.Adult, 0, 0, JobSector.Unemployed, 300, 50f),
-                new VoterGroup(1, AgeBand.Adult, 4, 3, JobSector.Office, 5000, 50f),
+                new VoterGroup(1, AgeBand.Adult, 2, 3, JobSector.Commercial, 5000, 50f),
             });
 
             var result = ElectionModel.RunElection(table, TestCity.TwoParties, null, GoverningRule.MostDistricts,
@@ -132,7 +132,7 @@ namespace ElectionAtlas.Model.Tests
             var table = new GroupTable(2, new[]
             {
                 new VoterGroup(0, AgeBand.Adult, 0, 0, JobSector.Unemployed, 300, 50f),
-                new VoterGroup(1, AgeBand.Adult, 4, 3, JobSector.Office, 5000, 50f),
+                new VoterGroup(1, AgeBand.Adult, 2, 3, JobSector.Commercial, 5000, 50f),
             });
 
             var with = ElectionModel.RunElection(table, TestCity.TwoParties, null, GoverningRule.PopularVote,

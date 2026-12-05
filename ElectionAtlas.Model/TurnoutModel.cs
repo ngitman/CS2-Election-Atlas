@@ -80,9 +80,12 @@ namespace ElectionAtlas.Model
         public double Intercept { get; }
 
         /// <summary>Share of the group that votes, 0 to 1.</summary>
-        public float Turnout(in VoterGroup g)
+        public float Turnout(in VoterGroup g) => Turnout(g, 0f);
+
+        /// <summary>Share of the group that votes with <paramref name="offset"/> log-odds added, e.g. from a <see cref="FailureTurnout"/>.</summary>
+        public float Turnout(in VoterGroup g, float offset)
         {
-            return (float)TurnoutModel.Sigmoid(Intercept + TurnoutModel.Score(g, m_Weights, m_ElderlyBoost));
+            return (float)TurnoutModel.Sigmoid(Intercept + TurnoutModel.Score(g, m_Weights, m_ElderlyBoost) + offset);
         }
     }
 }

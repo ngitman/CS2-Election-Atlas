@@ -56,9 +56,14 @@ namespace ElectionAtlas
                 { m_Setting.GetEnumValueLocaleID(TurnoutPreset.UkGeneral), "UK general (~67%)" },
                 { m_Setting.GetEnumValueLocaleID(TurnoutPreset.Nordic), "Nordic (~80%)" },
 
+                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.PlaceEffects)), "Where voters live" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.PlaceEffects)), "On: dense neighbourhoods lean left and sprawling or remote ones lean right, and a whole city leans by how built-up and big it is, on top of who its voters are. Off: only age, education, wealth and job count." },
+                { m_Setting.GetEnumValueLocaleID(PlaceEffects.On), "Shapes the vote" },
+                { m_Setting.GetEnumValueLocaleID(PlaceEffects.Off), "Ignored" },
+
                 { m_Setting.GetOptionGroupLocaleID(Setting.kSaveGroup), "Saving" },
                 { m_Setting.GetOptionLabelLocaleID(nameof(Setting.SaveElectionData)), "Save election data in the city" },
-                { m_Setting.GetOptionDescLocaleID(nameof(Setting.SaveElectionData)), "Keeps elections, polls and the government's state in your save. A save written with this still loads without the mod: the game skips the election data. Applies the next time you save." },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.SaveElectionData)), "Keeps the city's parties, elections, polls and the government's state in your save. A save written without it loads with the default parties and no election history. A save written with it still loads without the mod: the game skips the election data. Applies the next time you save." },
             };
 
 #if DEV_TOOLS

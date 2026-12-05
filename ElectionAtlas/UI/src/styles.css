@@ -173,14 +173,22 @@
 
 /* The game's right-hand column (notifications, Chirper) is a narrow stack anchored bottom right, and this item
    sits on top of it. The status badge and the notices extend to its left, as the game's chirps do. */
-.ea-live { position: relative; width: var(--toolbarToggleButtonSize, 32rem); pointer-events: none; }
-.ea-live--button { height: var(--toolbarToggleButtonSize, 32rem); margin-bottom: 10rem; }
+.ea-live { position: relative; width: var(--toolbarToggleButtonSize); pointer-events: none; }
+/* No var() fallbacks: Cohtml drops a whole declaration written as var(--x, fallback). With the fallback, this height
+   was ignored, and the button grew into a tall oval during a count (measured in game, 1.7.0f1). */
+.ea-live--button {
+  flex: 0 0 auto;
+  height: var(--toolbarToggleButtonSize);
+  max-height: var(--toolbarToggleButtonSize);
+  margin-bottom: 10rem;
+}
 .ea-live__item {
   display: flex;
+  flex: 0 0 auto;
   justify-content: center;
   align-items: center;
-  width: 100%;
-  height: 100%;
+  width: var(--toolbarToggleButtonSize);
+  height: var(--toolbarToggleButtonSize);
   border-radius: 50%;
   background-color: rgba(23, 31, 43, 0.94);
   pointer-events: auto;
@@ -188,6 +196,7 @@
 .ea-live__item:hover { background-color: rgba(38, 50, 68, 0.96); }
 .ea-live__item--on, .ea-live__item--on:hover { background-color: #2f7bd8; }
 .ea-live__glyph {
+  flex: 0 0 auto;
   width: 60%;
   height: 60%;
   background-color: rgba(255, 255, 255, 0.92);
@@ -198,7 +207,7 @@
 .ea-live__side {
   position: absolute;
   top: 0;
-  bottom: 0;
+  height: var(--toolbarToggleButtonSize);
   right: 100%;
   width: 400rem;
   margin-right: 8rem;
@@ -287,6 +296,7 @@
 .ea-party-editor__actions { display: flex; flex-wrap: wrap; align-items: center; margin: 10rem 0 6rem 0; }
 .ea-party-editor__actions > div { margin: 0 5rem 5rem 0; }
 .ea-party-editor__spacer { flex: 1; }
+.ea-party-editor__default { margin-top: 0; }
 
 /* ---------- developer drawer ---------- */
 
@@ -336,7 +346,14 @@
 
 /* ---------- map legend ---------- */
 
+.ea-layer-switch { display: flex; margin-bottom: 8rem; }
+.ea-layer-switch .ea-btn { flex: 1; margin: 0 4rem 0 0; text-align: center; }
+.ea-layer-switch .ea-btn:last-child { margin-right: 0; }
+.ea-legend-title { font-weight: bold; margin-bottom: 4rem; }
 .ea-legend-row { display: flex; align-items: center; padding: 4rem 0; }
+.ea-legend-row .ea-legend-row__name { min-width: 0; }
+.ea-legend-row__share { width: 56rem; text-align: right; }
+.ea-legend-row__won { width: 96rem; text-align: right; }
 .ea-legend-row__name { flex: 1; margin-left: 2rem; }
 .ea-tint { margin: 10rem 0 6rem 0; }
 .ea-tint__bar {

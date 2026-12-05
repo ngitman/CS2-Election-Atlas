@@ -247,7 +247,7 @@ namespace ElectionAtlas.Model.Precincts
                 }
                 precincts.AddRange(drawn);
 
-                // Pieces too small for a precinct merge into the nearest one, flagged as exclaves.
+                // Pieces too small for a precinct merge into the one around them (the nearest unit's), flagged as exclaves.
                 var assigned = new int[n];
                 for (int i = 0; i < n; i++) assigned[i] = -1;
                 for (int p = 0; p < precincts.Count; p++) foreach (int u in precincts[p].Units) assigned[u] = p;
@@ -265,9 +265,11 @@ namespace ElectionAtlas.Model.Precincts
                     for (int q = 0; q < precincts.Count; q++)
                     {
                         if (precincts[q].Units.Count == 0) { if (best < 0) best = q; continue; }
-                        Centroid(precincts[q].Units, out long qx, out long qz);
-                        long d = (qx - px) * (qx - px) + (qz - pz) * (qz - pz);
-                        if (d < bestD) { bestD = d; best = q; }
+                        foreach (int u in precincts[q].Units)
+                        {
+                            long d = DistanceSquared(m_Units[u], px, pz);
+                            if (d < bestD) { bestD = d; best = q; }
+                        }
                     }
                     precincts[best].Units.AddRange(pieces[p]);
                     precincts[best].Exclave |= precincts[best].Units.Count > pieces[p].Count;
@@ -343,6 +345,20 @@ namespace ElectionAtlas.Model.Precincts
                 }
                 x = sx / w;
                 z = sz / w;
+            }
+
+            /// <summary>From a point to the nearest of the unit's street corners, or to its centre when it has no streets.</summary>
+            private long DistanceSquared(int unit, long x, long z)
+            {
+                var u = g.Units[unit];
+                long best = long.MaxValue;
+                for (int i = 0; i < u.HalfEdgeCount; i++)
+                {
+                    int s = g.UnitHalfEdges[u.FirstHalfEdge + i] >> 1;
+                    for (int p = g.SubFirstPoint[s]; p < g.SubFirstPoint[s] + g.SubPointCount[s]; p++)
+                        best = Math.Min(best, (g.PX[p] - x) * (g.PX[p] - x) + (g.PZ[p] - z) * (g.PZ[p] - z));
+                }
+                return u.HalfEdgeCount > 0 ? best : (u.CentroidX - x) * (u.CentroidX - x) + (u.CentroidZ - z) * (u.CentroidZ - z);
             }
 
             private long Cut(int link) => ps.UniformWeights ? 10 * g.Links[link].LengthCm : g.Links[link].CutWeight;
@@ -425,7 +441,47 @@ namespace ElectionAtlas.Model.Precincts
                     }
                 }
                 if (bestLog != null) m_Log.AddRange(bestLog);
-                return best ?? new List<LocalPrecinct>();
+                if (best == null) return new List<LocalPrecinct>();
+                if (ps.Refine && best.Count > 1) Refine(best);
+                return best;
+            }
+
+            private void Refine(List<LocalPrecinct> precincts)
+            {
+                var cut = new long[m_AdjLink.Length];
+                for (int k = 0; k < cut.Length; k++) cut[k] = Cut(m_AdjLink[k]);
+                var streets = new PrecinctRefiner.Streets[n];
+                for (int i = 0; i < n; i++) streets[i] = StreetsOf(m_Units[i]);
+                var refiner = new PrecinctRefiner(m_AdjStart, m_AdjNode, cut, m_Voters, streets, m_Min, m_Cap, ps.SpreadWeight);
+                var units = new List<List<int>>(precincts.Count);
+                foreach (var lp in precincts) units.Add(lp.Units);
+                var rng = new SplitMix64(Mix(Mix(m_Seed, (ulong)g.Input.Districts[m_District].Id), (ulong)ps.PlansToTry));
+                refiner.Refine(units, ref rng);
+                m_Stats.Resplits = refiner.Resplits;
+                m_Stats.UnitMoves = refiner.Moves;
+            }
+
+            /// <summary>The unit's street frontage in metres from the district's first corner (so the squares stay small).</summary>
+            private PrecinctRefiner.Streets StreetsOf(int unit)
+            {
+                var u = g.Units[unit];
+                var origin = g.Input.Districts[m_District].RingPointCount > 0 ? g.Input.RingPoints[g.Input.Districts[m_District].FirstRingPoint] : default;
+                var sum = new PrecinctRefiner.Streets();
+                void Add(long length, long xCm, long zCm)
+                {
+                    long x = (xCm - origin.X) / 100, z = (zCm - origin.Z) / 100;
+                    sum.Add(new PrecinctRefiner.Streets { Length = length, X = length * x, Z = length * z, Squares = length * (x * x + z * z) });
+                }
+                for (int i = 0; i < u.HalfEdgeCount; i++)
+                {
+                    int s = g.UnitHalfEdges[u.FirstHalfEdge + i] >> 1;
+                    int last = g.SubFirstPoint[s] + g.SubPointCount[s] - 1;
+                    for (int p = g.SubFirstPoint[s]; p < last; p++)
+                        Add((FixedGeometry.Distance(g.PX[p], g.PZ[p], g.PX[p + 1], g.PZ[p + 1]) + 50) / 100,
+                            ((long)g.PX[p] + g.PX[p + 1]) / 2, ((long)g.PZ[p] + g.PZ[p + 1]) / 2);
+                }
+                if (sum.Length == 0) Add(1, u.CentroidX, u.CentroidZ);
+                return sum;
             }
 
             /// <summary>Log lines of the random plan being drawn; only the kept plan's reach the plan log.</summary>
@@ -465,6 +521,7 @@ namespace ElectionAtlas.Model.Precincts
                 int j1 = j / 2, j2 = j - j1;
                 var parent = new int[m];
                 var order = new int[m];
+                var end = new int[m];
                 var sum = new long[m];
                 var options = new List<(int Node, bool AGetsJ1)>();
                 for (int phase = 0; phase < 2; phase++)
@@ -472,9 +529,9 @@ namespace ElectionAtlas.Model.Precincts
                     long min = phase == 0 ? m_Min : m_Min / 2;
                     for (int attempt = 0; attempt < ps.MaxAttempts; attempt++)
                     {
-                        Wilson(m, nbStart, nb, ref rng, parent);
+                        SpanningTree.Wilson(m, nbStart, nb, ref rng, parent);
                         trees++;
-                        SubtreeSums(m, parent, region, order, sum);
+                        SubtreeSums(m, parent, region, order, end, sum);
                         options.Clear();
                         for (int v = 1; v < m; v++)
                         {
@@ -561,47 +618,13 @@ namespace ElectionAtlas.Model.Precincts
                 Split(b, jB, ref rng, output, ref relax, ref last, ref trees);
             }
 
-            /// <summary>Wilson's algorithm: a uniform spanning tree by loop-erased random walks, rooted at position 0.</summary>
-            private static void Wilson(int m, int[] nbStart, int[] nb, ref SplitMix64 rng, int[] parent)
+            /// <summary>The voters under every node of the tree.</summary>
+            private void SubtreeSums(int m, int[] parent, List<int> region, int[] order, int[] end, long[] sum)
             {
-                var inTree = new bool[m];
-                inTree[0] = true;
-                parent[0] = -1;
-                for (int i = 1; i < m; i++)
-                {
-                    int v = i;
-                    while (!inTree[v])
-                    {
-                        int deg = nbStart[v + 1] - nbStart[v];
-                        if (deg == 0) throw new InvalidOperationException("A precinct region is not connected.");
-                        parent[v] = nb[nbStart[v] + (int)(rng.Next() % (ulong)deg)];
-                        v = parent[v];
-                    }
-                    v = i;
-                    while (!inTree[v]) { inTree[v] = true; v = parent[v]; }
-                }
-            }
-
-            private void SubtreeSums(int m, int[] parent, List<int> region, int[] order, long[] sum)
-            {
-                var childCount = new int[m + 1];
-                for (int v = 1; v < m; v++) childCount[parent[v] + 1]++;
-                for (int v = 0; v < m; v++) childCount[v + 1] += childCount[v];
-                var children = new int[Math.Max(0, m - 1)];
-                var fill = new int[m];
-                for (int v = 1; v < m; v++) children[childCount[parent[v]] + fill[parent[v]]++] = v;
-                int head = 0, tail = 0;
-                order[tail++] = 0;
-                while (head < tail)
-                {
-                    int v = order[head++];
-                    for (int k = childCount[v]; k < childCount[v + 1]; k++) order[tail++] = children[k];
-                }
+                SpanningTree.Preorder(m, parent, order, end);
                 for (int i = 0; i < m; i++) sum[i] = m_Voters[region[i]];
                 for (int i = m - 1; i > 0; i--) sum[parent[order[i]]] += sum[order[i]];
             }
-
-            // -------------------------------------------------------- polling place mode
 
             // -------------------------------------------------------- polling place mode
 

@@ -21,7 +21,7 @@ namespace ElectionAtlas.Lab
         };
 
         public static void Write(string path, BlockGraph g, PrecinctPlan plan, string title, Party[] parties = null,
-            IReadOnlyList<PrecinctResult> results = null, PrecinctMapAreas areas = null, PrecinctDistrictFill districtFill = null)
+            IReadOnlyList<PrecinctResult> results = null, PrecinctMapAreas areas = null, PrecinctShapes districtFill = null)
         {
             bool showResults = parties != null;
             long minX = long.MaxValue, minZ = long.MaxValue, maxX = long.MinValue, maxZ = long.MinValue;
@@ -266,52 +266,26 @@ namespace ElectionAtlas.Lab
             sb.Append($"<text x=\"24\" y=\"107\" font-size=\"15\" fill=\"#4b4d52\">{note}</text>\n");
         }
 
-        private static void WriteDistrictFill(StringBuilder sb, PrecinctDistrictFill fill, Func<long, string> x, Func<long, string> y,
+        /// <summary>Each precinct's whole shape (PrecinctShapes: tiling its district to its outline), pale, with dashed borders.</summary>
+        private static void WriteDistrictFill(StringBuilder sb, PrecinctShapes shapes, Func<long, string> x, Func<long, string> y,
             Func<int, string> color)
         {
-            sb.Append("<g id=\"district-edge-fill\">\n");
-            foreach (var grid in fill.Districts)
+            sb.Append("<g id=\"district-edge-fill\" fill-rule=\"evenodd\">\n");
+            for (int q = 0; q < shapes.Rings.Length; q++)
             {
-                var patches = new Dictionary<int, StringBuilder>();
-                var borders = new StringBuilder();
-                for (int row = 0; row < grid.Depth; row++)
+                if (shapes.Rings[q].Count == 0) continue;
+                var d = new StringBuilder();
+                foreach (var ring in shapes.Rings[q])
                 {
-                    long z = grid.Z + (long)row * grid.Step;
-                    string bottom = y(z), top = y(z + grid.Step);
-                    int offset = row * grid.Width;
-                    int col = 0;
-                    while (col < grid.Width)
+                    d.Append('M');
+                    for (int i = 0; i < ring.Length; i += 2)
                     {
-                        int q = grid.Owner[offset + col];
-                        if (q < 0) { col++; continue; }
-                        int start = col++;
-                        while (col < grid.Width && grid.Owner[offset + col] == q) col++;
-                        if (!patches.TryGetValue(q, out var path)) patches[q] = path = new StringBuilder();
-                        string left = x(grid.X + (long)start * grid.Step);
-                        string right = x(grid.X + (long)col * grid.Step);
-                        path.Append('M').Append(left).Append(' ').Append(bottom).Append('H').Append(right)
-                            .Append('V').Append(top).Append('H').Append(left).Append('Z');
-
-                        if (col < grid.Width && grid.Owner[offset + col] >= 0)
-                            borders.Append('M').Append(right).Append(' ').Append(bottom).Append('V').Append(top);
-                        if (row + 1 >= grid.Depth) continue;
-                        int nextRow = offset + grid.Width;
-                        for (int c = start; c < col; c++)
-                        {
-                            int above = grid.Owner[nextRow + c];
-                            if (above >= 0 && above != q)
-                                borders.Append('M').Append(x(grid.X + (long)c * grid.Step)).Append(' ').Append(top)
-                                    .Append('H').Append(x(grid.X + (long)(c + 1) * grid.Step));
-                        }
+                        if (i > 0) d.Append(' ');
+                        d.Append(x(ring[i])).Append(',').Append(y(ring[i + 1]));
                     }
+                    d.Append('Z');
                 }
-
-                sb.Append($"<g data-district=\"{grid.District}\" clip-path=\"url(#district-{grid.District})\">\n");
-                foreach (var patch in patches)
-                    sb.Append($"<path data-precinct=\"{patch.Key}\" d=\"{patch.Value}\" fill=\"{color(patch.Key)}\" fill-opacity=\"0.32\"/>\n");
-                if (borders.Length > 0)
-                    sb.Append($"<path d=\"{borders}\" fill=\"none\" stroke=\"#596173\" stroke-width=\"0.65\" stroke-dasharray=\"2 1.5\" opacity=\"0.55\"/>\n");
-                sb.Append("</g>\n");
+                sb.Append($"<path data-precinct=\"{q}\" d=\"{d}\" fill=\"{color(q)}\" fill-opacity=\"0.32\" stroke=\"#596173\" stroke-width=\"0.65\" stroke-dasharray=\"2 1.5\" stroke-opacity=\"0.55\"/>\n");
             }
             sb.Append("</g>\n");
         }

@@ -25,6 +25,11 @@ namespace ElectionAtlas.Systems
     /// the entity's index in the save, BinaryReader.Read(out Entity) looks it up in the table of entities the load
     /// just created; NameSystem saves its custom names the same way), and every id read is mapped through it.
     /// v1/v2 saves have no table; ElectionSystem matches their districts by name once the city has loaded.
+    ///
+    /// v4 adds the city's party lineup after the table, as the text <see cref="PartyLineupSettings"/> writes (the
+    /// default lineup in the mod settings uses the same text), so both are validated by one reader. A lineup that
+    /// fails to read leaves the city on the default lineup and keeps its history. v1–v3 saves have none, so the
+    /// city takes the default once it loads (<see cref="ElectionLedger.Lineup"/>) and the next save writes it.
     /// </summary>
     public partial class ElectionStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
     {
@@ -75,6 +80,10 @@ namespace ElectionAtlas.Systems
                     WriteLong(writer, DistrictKey.Of(district));
                 }
             }
+
+            // v4: the city's party lineup.
+            var lineup = m_Elections.CurrentParties();
+            WriteString(writer, PartyLineupSettings.Write(lineup));
 
             var l = m_Elections.LedgerForSave();
             writer.Write((int)l.State);
@@ -140,7 +149,7 @@ namespace ElectionAtlas.Systems
                 }
             }
 
-            Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s); city '{m_Elections.CityName}'");
+            Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup.Length} parties; city '{m_Elections.CityName}'");
         }
 
         public void Deserialize<TReader>(TReader reader) where TReader : IReader
@@ -177,6 +186,8 @@ namespace ElectionAtlas.Systems
                 remap = ReadDistrictTable(reader);
 
             var l = new ElectionLedger();
+            if (version >= 4)
+                l.Parties = ReadLineup(reader);
             reader.Read(out int state); l.State = (GovernmentState)state;
             reader.Read(out l.UnlockedMonth);
             reader.Read(out l.NextElectionMonth);
@@ -265,8 +276,21 @@ namespace ElectionAtlas.Systems
                 l.Polls.Add(new PollRecord(monthIndex, governingId, ids, approval, intention, districtIds, districtApproval));
             }
 
-            Mod.Log.Info($"Election data read (format v{version}): {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s)");
+            string lineup = l.Parties != null ? $"{l.Parties.Length} parties" : "no party lineup";
+            Mod.Log.Info($"Election data read (format v{version}): {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup}");
             return l;
+        }
+
+        /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
+        private static Party[] ReadLineup<TReader>(TReader reader) where TReader : IReader
+        {
+            string text = ReadString(reader);
+            try { return PartyLineupSettings.ReadSaved(text); }
+            catch (FormatException ex)
+            {
+                Mod.Log.Warn($"The party lineup in this save couldn't be read ({ex.Message}); the city uses the default lineup");
+                return null;
+            }
         }
 
         /// <summary>Saved district id -> the loaded district's id. Entities that didn't load come back null and are skipped.</summary>

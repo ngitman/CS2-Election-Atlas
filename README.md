@@ -1,166 +1,144 @@
-# Election Atlas (Cities: Skylines II mod)
+# Election Atlas
 
-Election results for every district of your city, as exact numbers and as maps. Once a City Hall is built, every district votes on a schedule you set. Elections and monthly polls count adult and senior residents, including adult students. Past elections are archived so you can flick back through them. Elections in v1 don't change anything in the city; policy actions come later.
+A Cities: Skylines II mod that holds city elections. Once your city has a City Hall, every district votes on a schedule you set. Turnout and vote choice come from the residents who live there. Results are shown as exact numbers and on a map of your city.
 
-> **First release in testing.** Elections, polls, and the district map have run in game. See the combined [release checklist](TESTING.md).
+Version 0.1.0, an early beta for game version 1.7, published on Paradox Mods.
 
-See the [release roadmap](ROADMAP.md) for Election Day, precincts, and later policy features.
+## What it does
 
-## Status
+- **City Hall elections.** Building a City Hall starts the city's government with a founding election. After that the city votes every 1, 2 or 4 in-game years. Each district reports its own result. Residents outside every drawn district count toward the city total but have no district seat.
+- **Monthly polls.** Between elections, a poll each month shows voting intention among all voting-age residents and approval of the governing party, per district and citywide.
+- **Election Day.** By default a scheduled election plays out on the city clock: polls open at 07:00 and close at 19:00, then districts report in waves until midnight. Party standings appear only once counting starts. You can skip to the count or the final result. Any past election can be replayed from History.
+- **Live election button.** During Election Day a round button appears above the Chirper button, with a badge showing the polls or the count. Clicking it opens or closes the live count. Notices announce when the polls close and when the results are in.
+- **Results map.** Districts are colored by the winning party and shaded by margin. During an Election Day replay, districts stay grey until they report.
+- **District info panel.** Selecting a district adds an Election section to the game's own info panel.
+- **Parties per city.** Each city keeps its own party names, colors and political positions in its save. Every past election keeps the parties it was held with.
+- **Where voters live.** Besides who residents are, the vote leans by where they live: dense neighbourhoods lean left, sprawling or remote ones lean right. You can turn this off.
+- **City Hall matters.** If the City Hall is shut down or working poorly, the governing party loses approval and votes. If the City Hall is lost, elections pause until you rebuild it (optional); past results are kept.
+- **Saved history.** Elections and polls are saved in the city save.
 
-- The monthly census reads households in worker-thread slices during the last quarter of each month. Elections and polls use the census at the month boundary. A City Hall shutdown reduces government approval and support.
-- The **Parties** tab edits the lineup for future elections and polls. Party names, colors, and positions are saved in mod settings. Each archived election preserves its own party details.
-- Election history is saved in the city by default. The release checklist includes verifying save/reload and that a test save opens with the mod disabled.
+Elections don't change anything in the city: no policies, budgets or services are touched.
 
-## Layout
+## How it works
 
-```
-ElectionAtlas.sln
-ElectionAtlas/                  the mod (net48), references Game.dll
-  ElectionAtlas.csproj          builds with the official toolchain, or compile-only without it
-  Mod.cs                        entry point (IMod)
-  Setting.cs, LocaleEN.cs       options menu + English strings
-  Systems/CityHallSystem.cs     the City Hall gate (phase 2)
-  Systems/ElectionsUISystem.cs  C# <-> UI bindings (group "electionAtlas")
-  Dev/                          developer commands (DEV_TOOLS builds only)
-  Diagnostics/                  spike logger and save probe (DEV_TOOLS builds only)
-  Properties/PublishConfiguration.xml   Paradox Mods metadata
-  UI/                           TypeScript/React UI module, built with webpack to ElectionAtlas.mjs
-ElectionAtlas.Model/            netstandard2.0, no game references: the election model
-ElectionAtlas.Model.Tests/      xUnit, net8.0; Cities/ holds exported cities for replay tests
-ElectionAtlas.Lab/              console tool: run elections on exported cities without the game
-tools/                          dev.ps1 (build, deploy, launch) and logs.ps1
-```
+- **Census.** In the last quarter of each in-game month, the mod reads households in small slices on Burst worker jobs, about 1,024 households per update. The main thread doesn't wait for it. The poll or election at the month boundary uses that census.
+- **Voter groups.** Adult and senior residents are eligible, including adult students. They are counted into groups per district by age band (2), education (5), wealth band (4) and job sector (commercial, industrial, office, unemployed, retired, student). Each group also records its members' typical housing density (homes per lot cell) and regional population (residents within about 5 km). The model works on these groups, never on individual citizens, so its cost grows with the number of districts, not people.
+- **Model.** Each group has a position on two axes, economy and society, from its traits. Vote choice depends on the distance to each party and a mild pull toward parties on the group's own side of the centre, plus a bonus or penalty for the governing party based on the game's happiness. Turnout per group follows a curve calibrated so the city's average lands on the chosen turnout preset.
+- **Deterministic.** Results are expected values, not dice rolls: votes = voters × turnout × share, rounded once per district and party. The only randomness is a small citywide turnout shift drawn from a seed tied to the save and the election, so the same city and election always give the same result. Election Day replays are rebuilt from the saved result, so they don't run a new census.
+- **Districts and outside residents.** Each drawn district is a seat. Residents outside every district form a separate bucket that counts toward the popular vote but never toward the seat count.
+- **Saving.** The city's parties, elections, polls and government state are stored in the city save as a versioned block. Without the mod installed, the game skips that block and the city loads normally. Only the last 24 polls keep per-district detail.
+- **Performance.** There's no per-frame work: the census runs in slices once a month, and the map recolors only when a result or report changes. The mod reads game data only. It adds no components to citizens and doesn't modify game entities.
 
-## Prerequisites
+## Usage
 
-1. **Modding toolchain**, installed from inside the game:
-    1. Start Cities: Skylines II and, from the main menu, open **Options → Modding**.
-    2. The toolchain section lists its dependencies, each with a status. Install every one that isn't installed yet and wait for the downloads to finish.
-    3. Restart your terminal or IDE (or sign out and back in) so the new `CSII_*` user environment variables are picked up.
-    4. Check it worked; this should print a folder path:
+Open the **Elections** panel with the button in the top-left toolbar.
 
-       ```powershell
-       [Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'User')
-       ```
-2. .NET SDK 8+ and Node 20+. The toolchain's post-processor was built for .NET 6; the project lets it run on .NET 8 when .NET 6 isn't installed, so there's nothing extra to install.
-3. Once, in `ElectionAtlas\UI`: `npm install`.
+### Panel tabs
 
-## Build
-
-Everything (mod, model, tests):
-
-```powershell
-dotnet build ElectionAtlas.sln
-```
-
-Model tests (no game needed):
-
-```powershell
-dotnet test ElectionAtlas.Model.Tests
-```
-
-C# mod only:
-
-```powershell
-dotnet build ElectionAtlas\ElectionAtlas.csproj -c Release
-```
-
-- **With the toolchain:** this imports `Mod.props` / `Mod.targets`, which post-process the DLL (Burst) and deploy it to `Mods\ElectionAtlas` in the game's user data folder. The deploy wipes that folder, so the project then rebuilds the UI into it: one `dotnet build` deploys everything. Pass `-p:SkipUI=true` to skip the UI.
-- **Without the toolchain:** this is a compile check against the game's own DLLs. Nothing is deployed. Copy `ElectionAtlas\Local.props.example` to `Local.props` and set `GameManagedPath` if the game isn't in the default Steam folder.
-
-UI module:
-
-```powershell
-cd ElectionAtlas\UI; npm install; npm run build
-```
-
-With `CSII_USERDATAPATH` set (by the toolchain), the bundle goes to `<user data>\Mods\ElectionAtlas\`. Otherwise it goes to `UI\dist\`. Use `npm run dev` to rebuild on save.
-
-## Phase 1 is done when
-
-- [ ] The mod loads with no errors: `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\ElectionAtlas.Mod.log` shows "ElectionAtlas loaded".
-- [ ] Options > Election Atlas shows the Schedule and Rules settings, and they persist after a restart.
-- [ ] The top-left toolbar button opens and closes the Elections panel, and the panel's close button works.
-
-## Running the spikes (Debug builds)
-
-Debug builds include a diagnostics system that answers the open questions about the game in one play session. It writes everything to `ElectionAtlas.Spikes.log` and is compiled out of Release builds.
-
-1. With the toolchain installed, build in Debug (the default) and build the UI:
-
-   ```powershell
-   dotnet build ElectionAtlas.sln
-   ```
-
-   ```powershell
-   cd ElectionAtlas\UI; npm run build
-   ```
-2. Start the game and load a mid-size city, ideally one with a City Hall and a few districts.
-3. Let it run at full speed for at least one in-game year. A full report is written at load and every 6 in-game months.
-4. Send back `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\ElectionAtlas.Spikes.log` and `ElectionAtlas.Mod.log` from the same folder.
-
-| Log tag | What it checks |
+| Tab | Shows |
 | --- | --- |
-| `[spike 1]` | Which buildings carry `AdminBuilding`, and every admin building prefab in the game |
-| `[spike 3]` | Whether a mod's own system is saved and loaded (only with the save probe, below) |
-| `[spike 4]` | Which company type each worker's workplace has, and the buildings where it has none |
-| `[spike 5]` | Year, month and calendar values at every month change |
-| `[spike 6]` | Spread of household wealth, with suggested cut points for the 4 bands |
-| `[spike 7]` | Residents by age group, and the age range in days of each group |
-| `[spike 8]` | That `ElectionAtlas.Model.dll` loaded, and from where |
-| `[phase 3]` | Voting-age residents and average happiness per district |
-| `[preview]` | A real election on your city with two test parties: turnout, shares and each district's winner and margin |
+| Districts | The selected election's result: who governs and why, then every district's winner, votes, margin, turnout and approval. Click a district for details. **View on map** and **Watch Election Day** start here. |
+| History | Past elections. Open one to see its districts, or watch its Election Day again. |
+| Polls | Monthly voting intention and approval of the government. |
+| Parties | The party editor for this city. |
 
-**Save probe (spike 3), optional:** this checks whether the game saves data from a system a mod adds. A save made with the probe may not load once the probe is gone, so use a copy of a city.
+The strip at the top shows the governing party, the next election date, and warnings about the City Hall.
 
-1. Copy a save.
-2. Turn on Options → Election Atlas → Debug → Save probe, then restart the game.
-3. Load the copy, save it, then load it again.
-4. Turn the probe off afterwards.
+### Election Day
 
-## Developer tools
+With **Election results** set to **Watch Election Day**, each new election opens as a replay: the clock, ballots cast and turnout while polls are open, then districts reporting with provisional standings. **Skip to count** and **Final result** jump ahead. **Show map** follows the count on the map. **Back to results** returns to the panel. To watch an older election, choose **Watch Election Day** in History or on the Districts tab.
 
-The game takes a long time to start, so most testing is set up to avoid restarts.
+### Map view
 
-**Build flag.** Everything in `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled only when `DEV_TOOLS` is defined: on in Debug builds, off in Release. `-p:DevTools=true` turns it on in Release, and `-p:DevTools=false` turns it off in Debug. Publishing refuses any build that has it on.
+**View on map** collapses the panel into a small legend and colors each district by its winner, shaded by margin. Close the legend or choose **Back to results** to clear the overlay.
 
-**One-command loop.** `tools\dev.ps1` builds and deploys (Debug), then starts the game through Steam. The supported Steam launch options for this workflow are `-noSplash -developerMode --uiDeveloperMode`. `-developerMode` turns on the game's built-in dev tools. `--uiDeveloperMode` opens the debugger on `http://localhost:9444` and hot-reloads the UI while `npm run dev` runs in `ElectionAtlas\UI`. The Paradox Launcher manages continuing the last save.
+### Party editor
 
-```powershell
-.\tools\dev.ps1 -Restart
-```
+On the **Parties** tab you can rename parties, set their colors, and place them on the **Economy** (left to right) and **Society** (progressive to traditional) sliders. Add or remove parties (at least two), or start from the **Two parties** or **Four parties** preset. **Save lineup** applies to future polls and elections in this city; **Discard edits** drops the draft. **Use as default for new cities** sets the lineup that new cities and saves without their own lineup start with. Parties need some distance between them: two parties near the centre will split almost every district close to 50/50.
 
-`-Restart` closes a running game first; `-NoLaunch`, `-NoBuild` and `-SkipUI` skip steps. `tools\logs.ps1 -Follow` prints both Election Atlas logs as they're written.
+### Settings
 
-**In-game commands.** Dev builds add a Developer section to the Elections panel:
+In **Options → Election Atlas**:
 
-| Button | What it does |
+| Setting | Options (default first) |
 | --- | --- |
-| Run election | Reads eligible residents and holds an election with the current lineup. The first election moves Awaiting founding to Active. Later elections treat the last winner as incumbent. |
-| Run poll | Voting intention among all adults and approval of the governing party |
-| Clear elections | Forgets the dev elections; nobody governs |
-| Spike report | Writes a full spike report to `ElectionAtlas.Spikes.log` now, even while paused |
-| Export city CSV | Writes the city's voter groups to `ModsData\ElectionAtlas\dev\city-<time>.csv` in the game's user data folder |
-| NoCityHall … Suspended | Forces the government state, to see each panel state without building or bulldozing |
+| **Schedule** | |
+| Election cadence | Every year · Every 2 years · Every 4 years |
+| Pause elections without a City Hall | On · Off |
+| Election results | Watch Election Day · Show final results |
+| Election Day pace | City clock · Faster (a few seconds per hour, whatever the city's speed) |
+| Election notifications | On · Off. The live button and its notices. With Show final results, only the results notice appears. |
+| **Rules** | |
+| Who governs | Popular vote · Most districts (a tie goes to the popular vote) |
+| Turnout preset | US general (~65%) · US municipal (~25%) · UK general (~67%) · Nordic (~80%) |
+| Where voters live | Shapes the vote · Ignored (only age, education, wealth and job count) |
+| **Saving** | |
+| Save election data in the city | On · Off. Applies the next time you save. |
 
-**Offline runs.** Export a city once, then tune the model without the game:
+## FAQ
 
-```powershell
-dotnet run --project ElectionAtlas.Lab -- "$env:USERPROFILE\AppData\LocalLow\Colossal Order\Cities Skylines II\ModsData\ElectionAtlas\dev" --parties 4 --elections 3
+**Does it change my city?**
+No. It reads the city and keeps its own records. Elections have no effect on policies, budgets, services or citizens.
+
+**Can I remove it? Will my saves still load?**
+Yes. A save written with the mod loads without it: the game skips the election data, and the game log records one `Not serializable type: ElectionAtlas.Systems.ElectionStoreSystem` line. A city saved while the mod was removed has no election history when you install the mod again. To keep saves free of election data altogether, turn off **Save election data in the city**.
+
+**How does it perform on big cities?**
+The census is spread across worker threads over the last quarter of each month, and the model runs on voter groups, not citizens. Between census reads the mod does almost nothing. It has been tested on a city of about 470,000 residents. If you notice a stutter at month boundaries, please report it with your city's size.
+
+**Which game version does it support?**
+Game version 1.7. The map overlay copies part of the game's own district rendering; if a game update changes it, the overlay turns itself off and logs `District map colors are off`, while results and the rest of the panel keep working.
+
+**Why do districts vote the way they do?**
+Each district's result comes from its residents' age, education, wealth and job, and (unless turned off) from how dense its housing is and how many people live around it. In the default weights, wealthier residents lean right on the economy; highly educated residents, office workers and students lean progressive; seniors and industrial workers lean traditional; dense urban neighbourhoods lean left. The governing party gains or loses with residents' happiness and with the state of the City Hall. How far apart the parties sit matters too: with two parties close to the centre, most districts end up near 50/50.
+
+**Is there multiplayer or other languages?**
+Cities: Skylines II is single-player. The mod is in English only for now.
+
+**What are precincts?**
+An in-development preview that only appears in Debug builds. It isn't part of the release.
+
+## Known issues and reporting bugs
+
+- This is an early beta. Saves are designed to load without the mod, but keep a copy of any city you care about.
+- With two parties close to the centre, results are close to 50/50 everywhere. Move the parties apart in the editor.
+
+To report a bug, open an issue on [GitHub](https://github.com/ngitman/CS2-Election-Atlas/issues). Please include:
+
+- what you did and what you saw (a screenshot helps), and the election number if there is one
+- your game version and mod version, and other mods you use
+- `ElectionAtlas.Mod.log` (in the `Logs` folder) and `Player.log`, both under `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II`
+- if possible, the save, or at least the city's population and number of districts
+
+## Source layout
+
+```
+ElectionAtlas/                 the mod (.NET Framework 4.8, references the game)
+  Mod.cs, Setting.cs, LocaleEN.cs   entry point, options, English strings
+  Systems/                     ECS systems: census, calendar, saving, panel bindings, map overlay
+  UI/                          TypeScript/React panel, built with webpack
+ElectionAtlas.Model/           the election model (.NET Standard 2.0, no game references)
+ElectionAtlas.Model.Tests/     xUnit tests for the model, including replays of exported cities
+ElectionAtlas.Lab/             console tool that runs the model on exported cities without the game
 ```
 
-A folder argument uses its newest CSV. `--preset`, `--rule`, `--incumbent` and `--seed` change the run, and `--sample <file>` writes a synthetic city if you don't have one yet. Copy exported CSVs into `ElectionAtlas.Model.Tests\Cities\` and `dotnet test` replays them too.
+Where the main concepts live:
 
-Run `dotnet run --project ElectionAtlas.Lab -- --day-samples` to see voting hours and district returns for the built-in elections. Add `--day` to a city CSV run to preview its turnout and count.
+| Concept | Code |
+| --- | --- |
+| Census (Burst household read) | `ElectionAtlas/Systems/VoterReader.cs`, scheduled by `ElectionSystem.cs` |
+| Voter groups | `ElectionAtlas.Model/GroupKey.cs`, `GroupTable.cs`, `VoterGroup.cs` |
+| Lean, vote and turnout | `LeanModel.cs`, `VoteModel.cs`, `TurnoutModel.cs`, `ModelConfig.cs` |
+| Elections and polls | `ElectionModel.cs`, results frozen in `ElectionSnapshot.cs`, kept in `ElectionLedger.cs` |
+| City Hall and government state | `GovernmentGate.cs`, `GovernmentCondition.cs`, `ElectionAtlas/Systems/CityHallSystem.cs` |
+| Election Day | `ElectionDay.cs`, `ElectionNight.cs`, `ElectionNightPlayback.cs`; UI in `ElectionsUISystem.Replay.cs` |
+| Saving | `ElectionAtlas/Systems/ElectionStoreSystem.cs` |
+| Map overlay | `ElectionAtlas/Systems/ElectionMapSystem.cs` |
+| Precincts (in development) | `ElectionAtlas.Model/Precincts/` |
 
-Add `--demographics` to inspect the voter mix by district. Use `--lean-weights FILE` to compare party shares with the same roster, turnout preset, incumbent, and seed. The file takes one `LeanWeights` field per line, such as `OfficeSocial=-0.2`. If you also pass `--profiles`, each experiment compares against the same defaults.
+Code under `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled only into Debug builds.
 
-## Notes
-
-- `UI/types/cs2.d.ts` is a minimal hand-written shim for `cs2/modding`, `cs2/api` and `cs2/ui`, with prop names checked against the game's UI bundle (game 1.6.4). Swap it for the toolchain's typings once installed.
-- `PublishConfiguration.xml` uses the [publish thumbnail](ElectionAtlas/Properties/Thumbnail.png).
-- Performance rule for every later phase: no per-frame work, no components added to citizens, and Burst jobs that only read game data. Targets: about 0 ms per frame between polls, under 100 ms per election (spread over frames), under 100 KB added to a save.
+**Building from source:** install the modding toolchain from the game's **Options → Modding**, then run `dotnet build ElectionAtlas.sln`. The model tests (`dotnet test ElectionAtlas.Model.Tests`) don't need the game.
 
 ## License
 

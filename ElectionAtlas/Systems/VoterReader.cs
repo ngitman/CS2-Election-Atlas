@@ -14,13 +14,16 @@ using Unity.Burst;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs;
+using Unity.Mathematics;
 using CitizenStudent = Game.Citizens.Student;
+using ObjectTransform = Game.Objects.Transform;
+using TerrainSystem = Game.Simulation.TerrainSystem;
 
 namespace ElectionAtlas.Systems
 {
     /// <summary>
     /// The one voter reader. Turns adult and elderly residents into voter-group slots with Burst jobs
-    /// and flat native data: a slice job over a snapshot of households (wealth, home district, members), then an
+    /// and flat native data: a slice job over a snapshot of households (wealth, home, members), then an
     /// aggregate job that sorts wealth into quartile bands and sums members into slots.
     ///
     /// Two ways to run it, same code:
@@ -30,7 +33,10 @@ namespace ElectionAtlas.Systems
     ///  - All at once on the calling thread (<see cref="ReadAll"/>): dev commands, CSV export, and fallbacks.
     ///
     /// The same pass also gathers each district's land use (homes, how densely they're built, jobs located there)
-    /// for <see cref="DistrictProfiles"/>, so profiles cost no extra scan of the city.
+    /// for <see cref="DistrictProfiles"/>, so profiles cost no extra scan of the city, and where people live: each
+    /// household's housing density, and its regional population (residents within about 5 km, from a coarse grid of
+    /// the map that is box-blurred once per read). Voter groups carry their members' typical values (the mean of the
+    /// logarithms), which add up the same whether households are grouped by district or, later, by precinct.
     /// Native containers are allocated once and reused across reads; a read allocates almost nothing.
     /// Lookups come from the owning system, so ECS knows the jobs read those components.
     /// </summary>
@@ -45,6 +51,15 @@ namespace ElectionAtlas.Systems
             public int[] WealthSorted = Array.Empty<int>(); // household wealth, ascending
         }
 
+        /// <summary>A household's home: its district, its regional grid cell (-1 without a position) and how densely it's built.</summary>
+        private struct Home
+        {
+            public int District;
+            public int Cell;
+            public float Density;    // homes per lot cell of the building (0: unknown)
+            public float LogDensity; // its logarithm, the scale voter groups average it on
+        }
+
         private struct Member
         {
             public int Household;
@@ -55,6 +70,12 @@ namespace ElectionAtlas.Systems
         }
 
         private const int kChildren = 0, kTeens = 1, kAdults = 2, kElderly = 3, kTourists = 4, kCommuters = 5, kStatCount = 6;
+
+        // Regional population: residents counted on a grid over the playable map, then summed over a box around each
+        // cell. 17 cells either side of 256 m make a 35-cell square, 9 km across: the area of a 5 km circle.
+        private const float kRegionCellMeters = 256f;
+        private const int kRegionRadiusCells = 17;
+        private const int kMaxRegionSide = 1024; // cells per side, in case a map reports an absurd size
 
         [BurstCompile]
         private struct ReadSliceJob : IJob
@@ -77,11 +98,17 @@ namespace ElectionAtlas.Systems
             [ReadOnly] public ComponentLookup<PrefabRef> Prefabs;
             [ReadOnly] public ComponentLookup<BuildingPropertyData> BuildingProperties;
             [ReadOnly] public ComponentLookup<BuildingData> Buildings;
+            [ReadOnly] public ComponentLookup<ObjectTransform> Transforms;
             [ReadOnly] public NativeParallelHashMap<Entity, int> DistrictIndex;
             public int Outside;
 
+            // The regional grid: residents per cell, in rows of GridWidth cells from GridOrigin (the map's corner).
+            public float2 GridOrigin;
+            public int GridWidth, GridHeight;
+            public NativeArray<int> RegionResidents;
+
             public NativeList<int> Wealth;
-            public NativeList<int> HouseholdDistrict;
+            public NativeList<Home> Homes;
             public NativeList<Member> Voters;
             public NativeArray<int> Stats;
 
@@ -113,19 +140,23 @@ namespace ElectionAtlas.Systems
                     int district = Outside;
                     if (CurrentDistricts.TryGetComponent(renter.m_Property, out var current) && DistrictIndex.TryGetValue(current.m_District, out int d))
                         district = d;
-                    HouseholdDistrict.Add(district);
+                    float density = HomesPerCell(renter.m_Property);
+                    int cell = Transforms.TryGetComponent(renter.m_Property, out var transform) ? CellOf(transform.m_Position) : -1;
+                    Homes.Add(new Home { District = district, Cell = cell, Density = density, LogDensity = density > 0f ? math.log(density) : 0f });
 #if DEV_TOOLS
                     if (RecordHomes) HomeBuilding.Add(renter.m_Property);
 #endif
                     LandHouseholds[district]++;
-                    LandDensity[district] += HomesPerCell(renter.m_Property);
+                    LandDensity[district] += density;
 
+                    int residents = 0;
                     for (int m = 0; m < members.Length; m++)
                     {
                         var entity = members[m].m_Citizen;
                         if (!Citizens.TryGetComponent(entity, out var c)) continue;
                         if ((c.m_State & CitizenFlags.Tourist) != 0) { Stats[kTourists]++; continue; }
                         if ((c.m_State & CitizenFlags.Commuter) != 0) { Stats[kCommuters]++; continue; }
+                        residents++;
 
                         var age = c.GetAge();
                         if (age == CitizenAge.Child) { Stats[kChildren]++; continue; }
@@ -154,6 +185,8 @@ namespace ElectionAtlas.Systems
                             Happiness = (byte)(happiness < 0 ? 0 : happiness > 100 ? 100 : happiness),
                         });
                     }
+
+                    if (cell >= 0) RegionResidents[cell] += residents;
                 }
             }
 
@@ -165,6 +198,14 @@ namespace ElectionAtlas.Systems
                     return 0f;
                 int cells = data.m_LotSize.x * data.m_LotSize.y;
                 return cells > 0 ? (float)properties.m_ResidentialProperties / cells : 0f;
+            }
+
+            /// <summary>The grid cell a world position falls in; positions off the grid count in its edge cells.</summary>
+            private int CellOf(float3 position)
+            {
+                int x = math.clamp((int)math.floor((position.x - GridOrigin.x) / kRegionCellMeters), 0, GridWidth - 1);
+                int z = math.clamp((int)math.floor((position.z - GridOrigin.y) / kRegionCellMeters), 0, GridHeight - 1);
+                return z * GridWidth + x;
             }
 
             /// <summary>Counts a job in the district its workplace stands in.</summary>
@@ -185,15 +226,51 @@ namespace ElectionAtlas.Systems
             }
         }
 
+        /// <summary>
+        /// Regional population per grid cell: the residents of every cell within <see cref="Radius"/> cells either way,
+        /// as two sliding-window passes (rows, then columns), then its logarithm (-1 where nobody lives around). Cells off
+        /// the map count as empty.
+        /// </summary>
+        [BurstCompile]
+        private struct RegionBlurJob : IJob
+        {
+            public int Width, Height, Radius;
+            [ReadOnly] public NativeArray<int> Residents;
+            public NativeArray<int> Rows;
+            public NativeArray<int> Regional;
+            public NativeArray<float> LogRegional;
+
+            public void Execute()
+            {
+                for (int y = 0; y < Height; y++) BoxSum(Residents, Rows, y * Width, 1, Width);
+                for (int x = 0; x < Width; x++) BoxSum(Rows, Regional, x, Width, Height);
+                for (int i = 0; i < Regional.Length; i++) LogRegional[i] = Regional[i] > 0 ? math.log(Regional[i]) : -1f;
+            }
+
+            /// <summary>For the n cells start, start + stride, ...: each one's sum over its neighbours within Radius.</summary>
+            private void BoxSum(NativeArray<int> source, NativeArray<int> target, int start, int stride, int n)
+            {
+                int sum = 0;
+                for (int i = 0; i < n && i <= Radius; i++) sum += source[start + i * stride];
+                for (int i = 0; i < n; i++)
+                {
+                    target[start + i * stride] = sum;
+                    int enter = i + Radius + 1, leave = i - Radius;
+                    if (enter < n) sum += source[start + enter * stride];
+                    if (leave >= 0) sum -= source[start + leave * stride];
+                }
+            }
+        }
+
         [BurstCompile]
         private struct AggregateJob : IJob
         {
             [ReadOnly] public NativeList<int> Wealth;
-            [ReadOnly] public NativeList<int> HouseholdDistrict;
+            [ReadOnly] public NativeList<Home> Homes;
             [ReadOnly] public NativeList<Member> Voters;
+            [ReadOnly] public NativeArray<float> LogRegional;
             public NativeArray<int> SortedWealth;
-            public NativeArray<int> Counts;
-            public NativeArray<long> Happiness;
+            public NativeArray<GroupSums> Slots;
             public NativeArray<bool> RanInBurst;
 
 #if DEV_TOOLS
@@ -216,9 +293,12 @@ namespace ElectionAtlas.Systems
                     var m = Voters[i];
                     int w = Wealth[m.Household];
                     int band = w <= q1 ? 0 : w <= q2 ? 1 : w <= q3 ? 2 : 3;
-                    int key = GroupKey.Encode(HouseholdDistrict[m.Household], (AgeBand)m.Age, m.Education, band, (JobSector)m.Job);
-                    Counts[key]++;
-                    Happiness[key] += m.Happiness;
+                    var home = Homes[m.Household];
+                    int key = GroupKey.Encode(home.District, (AgeBand)m.Age, m.Education, band, (JobSector)m.Job);
+                    float logRegional = home.Cell >= 0 ? LogRegional[home.Cell] : -1f;
+                    var sums = Slots[key];
+                    sums.Add(m.Happiness, home.LogDensity, home.Density > 0f, logRegional, logRegional >= 0f);
+                    Slots[key] = sums;
 #if DEV_TOOLS
                     if (RecordKeys) VoterKey[i] = key;
 #endif
@@ -236,19 +316,23 @@ namespace ElectionAtlas.Systems
         private readonly SystemBase m_Owner;
         private readonly EntityManager m_EntityManager;
         private readonly NameSystem m_NameSystem;
+        private readonly TerrainSystem m_Terrain;
         private readonly EntityQuery m_HouseholdQuery;
         private readonly EntityQuery m_DistrictQuery;
 
         // Reused across reads.
         private NativeArray<Entity> m_Snapshot;
         private NativeList<int> m_Wealth;
-        private NativeList<int> m_HouseholdDistrict;
+        private NativeList<Home> m_Homes;
         private NativeList<Member> m_Voters;
 #if DEV_TOOLS
         private NativeList<Entity> m_HomeBuilding;
 #endif
         private NativeArray<int> m_Stats;
         private NativeParallelHashMap<Entity, int> m_DistrictIndex;
+        private NativeArray<int> m_RegionResidents;
+        private float2 m_GridOrigin;
+        private int m_GridWidth, m_GridHeight;
         private NativeArray<int> m_LandHouseholds;
         private NativeArray<float> m_LandDensity;
         private NativeArray<int> m_LandJobs;
@@ -263,6 +347,7 @@ namespace ElectionAtlas.Systems
             m_Owner = owner;
             m_EntityManager = owner.EntityManager;
             m_NameSystem = owner.World.GetOrCreateSystemManaged<NameSystem>();
+            m_Terrain = owner.World.GetOrCreateSystemManaged<TerrainSystem>();
             m_HouseholdQuery = m_EntityManager.CreateEntityQuery(new EntityQueryDesc
             {
                 All = new[]
@@ -283,7 +368,7 @@ namespace ElectionAtlas.Systems
             });
 
             m_Wealth = new NativeList<int>(1024, Allocator.Persistent);
-            m_HouseholdDistrict = new NativeList<int>(1024, Allocator.Persistent);
+            m_Homes = new NativeList<Home>(1024, Allocator.Persistent);
             m_Voters = new NativeList<Member>(4096, Allocator.Persistent);
 #if DEV_TOOLS
             m_HomeBuilding = new NativeList<Entity>(0, Allocator.Persistent);
@@ -326,6 +411,13 @@ namespace ElectionAtlas.Systems
         public HomeRecords Homes { get; private set; }
 #endif
 
+        /// <summary>The thresholds the reader classifies district profiles with; the table it returns carries the result.</summary>
+        public ProfileConfig ProfileConfig { get; } = new ProfileConfig();
+
+        /// <summary>The regional grid of the current or last read, for logs: its size and where it starts.</summary>
+        public string RegionGridNote =>
+            $"{m_GridWidth}x{m_GridHeight} cells of {kRegionCellMeters:0} m from ({m_GridOrigin.x:0}, {m_GridOrigin.y:0}), box radius {kRegionRadiusCells} cells";
+
         /// <summary>Snapshots the households and districts and clears the buffers. Then schedule steps, then finish.</summary>
         public void Begin()
         {
@@ -333,13 +425,14 @@ namespace ElectionAtlas.Systems
             m_Snapshot = m_HouseholdQuery.ToEntityArray(Allocator.Persistent);
             m_Next = 0;
             m_Wealth.Clear();
-            m_HouseholdDistrict.Clear();
+            m_Homes.Clear();
             m_Voters.Clear();
 #if DEV_TOOLS
             m_HomeBuilding.Clear();
             Homes = null;
 #endif
             for (int i = 0; i < kStatCount; i++) m_Stats[i] = 0;
+            BeginRegionGrid();
 
             // District names come from the (managed) NameSystem, so they're read here; districts are few.
             m_DistrictIndex.Clear();
@@ -381,7 +474,7 @@ namespace ElectionAtlas.Systems
             return m_Pending;
         }
 
-        /// <summary>Completes the read (waiting for any running slice) and turns it into a table.</summary>
+        /// <summary>Completes the read (waiting for any running slice) and turns it into a table, with district profiles.</summary>
         public GroupTable Finish(out DistrictInfo[] districts, out string[] districtNames)
         {
             m_Pending.Complete();
@@ -389,9 +482,11 @@ namespace ElectionAtlas.Systems
             districts = m_Districts;
             districtNames = m_DistrictNames;
 
-            var counts = new NativeArray<int>(districts.Length * GroupKey.SlotsPerDistrict, Allocator.TempJob);
-            var happiness = new NativeArray<long>(counts.Length, Allocator.TempJob);
+            var slots = new NativeArray<GroupSums>(districts.Length * GroupKey.SlotsPerDistrict, Allocator.TempJob);
             var sorted = new NativeArray<int>(m_Wealth.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            var rows = new NativeArray<int>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            var regional = new NativeArray<int>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            var logRegional = new NativeArray<float>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var ranInBurst = new NativeArray<bool>(1, Allocator.TempJob);
 #if DEV_TOOLS
             bool record = RecordHomes && m_HomeBuilding.Length == m_Wealth.Length;
@@ -399,14 +494,25 @@ namespace ElectionAtlas.Systems
 #endif
             try
             {
+                new RegionBlurJob
+                {
+                    Width = m_GridWidth,
+                    Height = m_GridHeight,
+                    Radius = kRegionRadiusCells,
+                    Residents = m_RegionResidents,
+                    Rows = rows,
+                    Regional = regional,
+                    LogRegional = logRegional,
+                }.Run();
+
                 new AggregateJob
                 {
                     Wealth = m_Wealth,
-                    HouseholdDistrict = m_HouseholdDistrict,
+                    Homes = m_Homes,
                     Voters = m_Voters,
+                    LogRegional = logRegional,
                     SortedWealth = sorted,
-                    Counts = counts,
-                    Happiness = happiness,
+                    Slots = slots,
                     RanInBurst = ranInBurst,
 #if DEV_TOOLS
                     RecordKeys = record,
@@ -420,11 +526,12 @@ namespace ElectionAtlas.Systems
                     var homes = new HomeRecords
                     {
                         HouseholdHome = m_HomeBuilding.AsArray().ToArray(),
-                        HouseholdDistrict = m_HouseholdDistrict.AsArray().ToArray(),
+                        HouseholdDistrict = new int[m_Homes.Length],
                         VoterHousehold = new int[m_Voters.Length],
                         VoterKey = new int[m_Voters.Length],
                         VoterHappiness = new byte[m_Voters.Length],
                     };
+                    for (int h = 0; h < m_Homes.Length; h++) homes.HouseholdDistrict[h] = m_Homes[h].District;
                     for (int i = 0; i < m_Voters.Length; i++)
                     {
                         var member = m_Voters[i];
@@ -447,6 +554,7 @@ namespace ElectionAtlas.Systems
                 Stats.WealthSorted = sorted.ToArray();
 
                 var land = new DistrictLandUse[districts.Length];
+                var profiles = new DistrictProfile[districts.Length];
                 for (int i = 0; i < land.Length; i++)
                 {
                     land[i] = new DistrictLandUse
@@ -458,16 +566,19 @@ namespace ElectionAtlas.Systems
                         OfficeJobs = m_LandJobs[i * 3 + 1],
                         CommercialJobs = m_LandJobs[i * 3 + 2],
                     };
+                    profiles[i] = districts[i].IsSeat ? DistrictProfiles.Classify(land[i], ProfileConfig) : DistrictProfile.Unknown;
                 }
                 LandUse = land;
 
-                return GroupTable.FromSlots(districts.Length, counts.ToArray(), happiness.ToArray());
+                return GroupTable.FromSlots(districts.Length, slots.ToArray(), profiles);
             }
             finally
             {
-                counts.Dispose();
-                happiness.Dispose();
+                slots.Dispose();
                 sorted.Dispose();
+                rows.Dispose();
+                regional.Dispose();
+                logRegional.Dispose();
                 ranInBurst.Dispose();
 #if DEV_TOOLS
                 voterKey.Dispose();
@@ -494,6 +605,7 @@ namespace ElectionAtlas.Systems
             em.CompleteDependencyBeforeRO<Worker>();
             em.CompleteDependencyBeforeRO<CitizenStudent>();
             em.CompleteDependencyBeforeRO<PrefabRef>();
+            em.CompleteDependencyBeforeRO<ObjectTransform>();
             SliceJob(int.MaxValue).Run();
             return Finish(out districts, out districtNames);
         }
@@ -511,13 +623,14 @@ namespace ElectionAtlas.Systems
         {
             Cancel();
             m_Wealth.Dispose();
-            m_HouseholdDistrict.Dispose();
+            m_Homes.Dispose();
             m_Voters.Dispose();
 #if DEV_TOOLS
             m_HomeBuilding.Dispose();
 #endif
             m_Stats.Dispose();
             m_DistrictIndex.Dispose();
+            if (m_RegionResidents.IsCreated) m_RegionResidents.Dispose();
         }
 
         public string DistrictName(Entity district)
@@ -553,10 +666,15 @@ namespace ElectionAtlas.Systems
                 Prefabs = m_Owner.GetComponentLookup<PrefabRef>(true),
                 BuildingProperties = m_Owner.GetComponentLookup<BuildingPropertyData>(true),
                 Buildings = m_Owner.GetComponentLookup<BuildingData>(true),
+                Transforms = m_Owner.GetComponentLookup<ObjectTransform>(true),
                 DistrictIndex = m_DistrictIndex,
                 Outside = m_Districts.Length - 1,
+                GridOrigin = m_GridOrigin,
+                GridWidth = m_GridWidth,
+                GridHeight = m_GridHeight,
+                RegionResidents = m_RegionResidents,
                 Wealth = m_Wealth,
-                HouseholdDistrict = m_HouseholdDistrict,
+                Homes = m_Homes,
                 Voters = m_Voters,
                 Stats = m_Stats,
 #if DEV_TOOLS
@@ -568,6 +686,25 @@ namespace ElectionAtlas.Systems
                 LandJobs = m_LandJobs,
             };
         }
+
+        /// <summary>
+        /// Sizes the regional grid to the playable map (read once per read, on the main thread) and empties it. The array
+        /// is reused while the map size stays the same.
+        /// </summary>
+        private void BeginRegionGrid()
+        {
+            float2 area = m_Terrain.playableArea;
+            m_GridOrigin = m_Terrain.playableOffset;
+            m_GridWidth = GridSide(area.x);
+            m_GridHeight = GridSide(area.y);
+            int cells = m_GridWidth * m_GridHeight;
+            if (m_RegionResidents.IsCreated && m_RegionResidents.Length != cells) m_RegionResidents.Dispose();
+            if (!m_RegionResidents.IsCreated) m_RegionResidents = new NativeArray<int>(cells, Allocator.Persistent);
+            else for (int i = 0; i < cells; i++) m_RegionResidents[i] = 0;
+        }
+
+        private static int GridSide(float meters) =>
+            meters > 0f ? math.clamp((int)math.ceil(meters / kRegionCellMeters), 1, kMaxRegionSide) : 1;
 
         private void DisposeSnapshot()
         {

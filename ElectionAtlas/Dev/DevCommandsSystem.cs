@@ -56,7 +56,15 @@ namespace ElectionAtlas.Dev
             AddBinding(new TriggerBinding(kGroup, "devExportCity", () => Run("export city", ExportCity)));
             AddBinding(new TriggerBinding(kGroup, "devBenchmark", () => Run("benchmark readers", BenchmarkReaders)));
             AddBinding(new TriggerBinding(kGroup, "devExportPrecincts", () => Run("export precinct inputs", ExportPrecincts)));
+            AddBinding(new TriggerBinding(kGroup, "devPrecinctPreview", () => Run("preview precinct map", PreviewPrecincts)));
+            AddBinding(new TriggerBinding(kGroup, "devPrecinctClear", () => Run("clear precinct map", () =>
+            {
+                m_ElectionUI.ShowPrecinctMap(null);
+                Mod.Log.Info("[precincts] preview cleared");
+                return "Precinct preview cleared; the map shows districts.";
+            })));
             AddBinding(new TriggerBinding(kGroup, "devRoadFingerprint", () => Run("check road fingerprint", m_PrecinctExport.CheckFingerprint)));
+            AddBinding(new TriggerBinding(kGroup, "devComparePlace", () => Run("compare where voters live", ComparePlaceEffects)));
             AddBinding(new TriggerBinding<string>(kGroup, "devSetGovernment", s => Run("set government", () => SetGovernment(s))));
             AddBinding(new TriggerBinding(kGroup, "devWatchLatest", () => Run("watch latest election", m_ElectionUI.DevWatchLatest)));
             AddBinding(new TriggerBinding(kGroup, "devWatchCityClock", () => Run("watch by city clock", m_ElectionUI.DevWatchCityClock)));
@@ -107,8 +115,9 @@ namespace ElectionAtlas.Dev
                     $"game date {m_TimeSystem.year}-{month + 1:00}, exported {DateTime.Now:yyyy-MM-dd HH:mm}");
             }
 
-            Mod.Log.Info($"[dev] exported {table.Groups.Count} voter groups to {path}");
-            return $"Exported {table.TotalVoters:N0} voters in {table.Groups.Count:N0} groups to\n{path}";
+            string places = $"typical homes/cell {table.Traits.HousingDensity:0.00}, regional population {table.Traits.RegionalPopulation:N0}";
+            Mod.Log.Info($"[dev] exported {table.Groups.Count} voter groups to {path} ({places}; grid {m_Reader.RegionGridNote})");
+            return $"Exported {table.TotalVoters:N0} voters in {table.Groups.Count:N0} groups ({places}) to\n{path}";
         }
 
         /// <summary>The precinct experiment's input file (PRECINCTS.md phase 2), for the Lab's precincts command.</summary>
@@ -118,6 +127,14 @@ namespace ElectionAtlas.Dev
             int month = Math.Min(11, Math.Max(0, (int)Math.Floor(m_TimeSystem.normalizedDate * 12f)));
             string source = $"game date {m_TimeSystem.year}-{month + 1:00}, exported {DateTime.Now:yyyy-MM-dd HH:mm}";
             return m_PrecinctExport.Export(m_Reader, m_Elections.CityName, source, dir);
+        }
+
+        /// <summary>The first in-game precinct overlay: a plan and a preview election on today's city (see PrecinctPreviewBuilder).</summary>
+        private string PreviewPrecincts()
+        {
+            int month = Math.Min(11, Math.Max(0, (int)Math.Floor(m_TimeSystem.normalizedDate * 12f)));
+            string source = $"game date {m_TimeSystem.year}-{month + 1:00}, previewed {DateTime.Now:yyyy-MM-dd HH:mm}";
+            return PrecinctPreviewBuilder.Build(m_PrecinctExport, m_Reader, m_Elections, m_ElectionUI, m_Elections.Config.Map, m_Elections.CityName, source);
         }
 
         /// <summary>
@@ -162,6 +179,54 @@ namespace ElectionAtlas.Dev
             };
             Mod.Log.Info("[benchmark] " + string.Join(" | ", lines));
             return string.Join(Environment.NewLine, lines);
+        }
+
+        /// <summary>
+        /// Reads the city now and runs the same election twice with the current lineup, seed and settings: where voters
+        /// live on, then off. Nothing is recorded. Logs one [place] line per district and returns the citywide result
+        /// and the districts that move most.
+        /// </summary>
+        private string ComparePlaceEffects()
+        {
+            var table = m_Reader.ReadAll(out var districts, out string[] names);
+            if (table.TotalVoters == 0) return "There are no voting-age residents yet.";
+
+            var parties = m_Elections.CurrentParties();
+            var settings = Mod.Settings;
+            var rule = settings?.GoverningRule ?? GoverningRule.PopularVote;
+            var preset = settings?.TurnoutPreset ?? TurnoutPreset.UsGeneral;
+            string incumbent = m_Elections.Ledger.GoverningPartyId;
+            int outside = DistrictInfo.IndexOfOutside(districts);
+            var on = m_Elections.Config.For(PlaceEffects.On);
+            var off = m_Elections.Config.For(PlaceEffects.Off);
+            var withPlace = ElectionModel.RunElection(table, parties, incumbent, rule, preset, on, 1, default, outside);
+            var without = ElectionModel.RunElection(table, parties, incumbent, rule, preset, off, 1, default, outside);
+
+            string Shares(float[] shares) => string.Join(", ", parties.Select((party, i) => $"{party.Name} {shares[i]:P1}"));
+            var city = table.Traits;
+            Mod.Log.Info($"[place] city: typical homes/cell {city.HousingDensity:0.00}, residents around {city.RegionalPopulation:N0}; " +
+                $"on: {Shares(withPlace.Shares)}; off: {Shares(without.Shares)}");
+
+            var moves = new System.Collections.Generic.List<(string Name, float Shift)>();
+            for (int d = 0; d < table.DistrictCount; d++)
+            {
+                var a = withPlace.Districts[d];
+                var b = without.Districts[d];
+                if (a.Votes == 0 || b.Votes == 0) continue;
+                int district = d;
+                var place = CityTraits.Of(table.Groups.Where(g => g.District == district).ToArray());
+                float first(DistrictResult r) => (float)((double)r.PartyVotes[0] / r.Votes);
+                string winner(DistrictResult r) => r.WinnerIndex >= 0 ? parties[r.WinnerIndex].Name : "nobody";
+                Mod.Log.Info($"[place] {names[d]} ({DistrictProfiles.Label(table.Profile(d))}, homes/cell {place.HousingDensity:0.00}, " +
+                    $"around {place.RegionalPopulation:N0}): {parties[0].Name} {first(a):P1} (off {first(b):P1}), winner {winner(a)} (off {winner(b)})");
+                if (d != outside) moves.Add((names[d], first(a) - first(b)));
+            }
+
+            var biggest = moves.OrderByDescending(m => Math.Abs(m.Shift)).Take(3)
+                .Select(m => $"{m.Name} {m.Shift * 100f:+0.0;-0.0} pts");
+            return "Where voters live, on vs off (same lineup and seed, nothing recorded):\n" +
+                $"On: {Shares(withPlace.Shares)}\nOff: {Shares(without.Shares)}\n" +
+                $"Most moved ({parties[0].Name}): {string.Join(", ", biggest)}. Every district is in the log under [place].";
         }
 
         private string SetGovernment(string state)

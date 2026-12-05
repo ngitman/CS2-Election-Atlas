@@ -28,8 +28,10 @@ namespace ElectionAtlas.Model.Precincts
         /// <summary>An empty block more than this many times the median block area is a barrier (water, farmland, big parks).</summary>
         public int LargeEmptyFactor = 4;
 
-        // Cut weights per metre of line, in tenths: how undesirable a precinct line along a link is.
-        public int LocalCut = 10, ArterialCut = 3, ChunkCut = 10, BridgeCut = 2, LargeEmptyCut = 2, NestedCut = 10;
+        // Cut weights per metre of line, in tenths: how undesirable a precinct line along a link is. A line through a
+        // block (ChunkCut) costs far more than one down the street beside it, so lines leave the roads only to keep a
+        // precinct within its limits; between street-side pieces of an outer cycle (RingCut) no block is cut.
+        public int LocalCut = 10, ArterialCut = 3, ChunkCut = 100, RingCut = 10, BridgeCut = 2, LargeEmptyCut = 2, NestedCut = 10;
 
         // Step-cost factors (polling place mode): how far a step across a link counts, times the centroid distance.
         public int LocalStep = 1, ArterialStep = 3, ChunkStep = 1, BridgeStep = 5, LargeEmptyStep = 3, NestedStep = 1;

@@ -132,6 +132,19 @@ export interface ElectionNotice {
   governingParty: string | null;
 }
 
+/**
+ * ElectionAtlas.PrecinctMap: whether the map has a precinct layer to switch to, and what it shows. Its parties
+ * (ElectionAtlas.PrecinctMapParty) have the same fields the district legend uses: share citywide, precincts won.
+ */
+export interface PrecinctMap {
+  available: boolean;
+  showing: boolean;
+  title: string | null;
+  note: string | null;
+  precincts: number;
+  parties: PartyInfo[];
+}
+
 export const panelOpen$ = bindValue<boolean>(GROUP, "panelOpen", false);
 export const citySession$ = bindValue<number>(GROUP, "citySession", 0);
 export const governmentState$ = bindValue<GovernmentState>(GROUP, "governmentState", "NoCityHall");
@@ -147,6 +160,8 @@ export const liveElection$ = bindValue<boolean>(GROUP, "liveElection", false);
 export const partyEditor$ = bindValue<PartyEditorState | null>(GROUP, "partyEditor", null);
 /** The panel is collapsed to the map legend and districts are colored by result. */
 export const mapView$ = bindValue<boolean>(GROUP, "mapView", false);
+/** The map's precinct layer (for now from the Debug precinct preview). */
+export const precinctMap$ = bindValue<PrecinctMap | null>(GROUP, "precinctMap", null);
 
 /** A party's share of a district's votes. The one place this is computed in the UI. */
 export const partyShare = (d: DistrictView, party: number): number => (d.votes > 0 ? (d.partyVotes[party] ?? 0) / d.votes : 0);
