@@ -34,11 +34,14 @@ namespace ElectionAtlas.Systems
             AddBinding(new TriggerBinding(kGroup, "toggleReplayPause", ToggleReplayPause));
             AddBinding(new TriggerBinding(kGroup, "skipToCount", SkipToCount));
             AddBinding(new TriggerBinding(kGroup, "skipToFinal", SkipToFinal));
-            AddBinding(new TriggerBinding(kGroup, "closeReplay", () =>
-            {
-                m_MapView.Update(false);
-                EndReplay();
-            }));
+            AddBinding(new TriggerBinding(kGroup, "closeReplay", CloseReplay));
+        }
+
+        /// <summary>The replay's Close: ends it and leaves the map view.</summary>
+        private void CloseReplay()
+        {
+            m_MapView.Update(false);
+            EndReplay();
         }
 
         private void WatchElectionDay(int index, bool useCityClock = false)

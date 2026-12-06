@@ -608,6 +608,25 @@ namespace ElectionAtlas.Systems
             DataVersion++;
             return "Election data reset: no elections, no polls, founding election rescheduled. The party lineup is kept.";
         }
+
+        /// <summary>
+        /// The autotest puts back the election data it changed: a copy read back from the in-memory save it took first
+        /// (so exactly what saving and loading the city would give), and the latest in-memory poll as it was.
+        /// </summary>
+        internal void DevRestore(ElectionLedger ledger, PollResult latestPoll, string[] pollNames, DistrictInfo[] pollDistricts)
+        {
+            m_Reader.Cancel();
+            ClearCensus();
+            m_PendingPoll = m_PendingElection = false;
+            Ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+            LatestPoll = latestPoll;
+            LatestPollDistrictNames = pollNames;
+            LatestPollDistricts = pollDistricts;
+            PendingResultNotice = ResultNotice.None;
+            if (m_CityHall.State != ledger.State) m_CityHall.DevSetState(ledger.State);
+            m_LastGateState = m_CityHall.State;
+            DataVersion++;
+        }
 #endif
     }
 }

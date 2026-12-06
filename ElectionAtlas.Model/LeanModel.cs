@@ -75,14 +75,19 @@ namespace ElectionAtlas.Model
             return new Position(economic, social); // clamps to -1..+1
         }
 
-        /// <summary>The district-profile residual before <see cref="LeanWeights.ProfileStrength"/>. Suburban and Unknown get none.</summary>
+        /// <summary>
+        /// The district-profile residual before <see cref="LeanWeights.ProfileStrength"/>. Agricultural takes Rural's.
+        /// Suburban, Town and Unknown get none: a suburb's lean comes from its residents, and a town's remoteness is
+        /// already the regional term's.
+        /// </summary>
         public static void ProfileOffset(DistrictProfile place, LeanWeights w, out float economic, out float social)
         {
             switch (place)
             {
                 case DistrictProfile.UrbanCore: economic = w.ProfileUrbanCoreEconomic; social = w.ProfileUrbanCoreSocial; return;
                 case DistrictProfile.Urban: economic = w.ProfileUrbanEconomic; social = w.ProfileUrbanSocial; return;
-                case DistrictProfile.Rural: economic = w.ProfileRuralEconomic; social = w.ProfileRuralSocial; return;
+                case DistrictProfile.Rural:
+                case DistrictProfile.Agricultural: economic = w.ProfileRuralEconomic; social = w.ProfileRuralSocial; return;
                 case DistrictProfile.Industrial: economic = w.ProfileIndustrialEconomic; social = w.ProfileIndustrialSocial; return;
                 case DistrictProfile.Business: economic = w.ProfileBusinessEconomic; social = w.ProfileBusinessSocial; return;
                 default: economic = 0f; social = 0f; return;
@@ -120,25 +125,50 @@ namespace ElectionAtlas.Model
         public static CityTraits Of(IReadOnlyList<VoterGroup> groups)
         {
             if (groups == null) throw new ArgumentNullException(nameof(groups));
-            double housingVoters = 0, housing = 0, regionalVoters = 0, regional = 0;
+            var sums = new Sums();
+            for (int i = 0; i < groups.Count; i++) sums.Add(groups[i]);
+            return sums.Average();
+        }
+
+        /// <summary>The same averages over each district's own groups, by district index, in one pass (0 where a
+        /// district has no measured group).</summary>
+        public static CityTraits[] ByDistrict(IReadOnlyList<VoterGroup> groups, int districtCount)
+        {
+            if (groups == null) throw new ArgumentNullException(nameof(groups));
+            if (districtCount < 0) throw new ArgumentOutOfRangeException(nameof(districtCount));
+            var sums = new Sums[districtCount];
             for (int i = 0; i < groups.Count; i++)
             {
                 var g = groups[i];
+                if (g.District < districtCount) sums[g.District].Add(g);
+            }
+
+            var traits = new CityTraits[districtCount];
+            for (int d = 0; d < districtCount; d++) traits[d] = sums[d].Average();
+            return traits;
+        }
+
+        private struct Sums
+        {
+            private double m_HousingVoters, m_Housing, m_RegionalVoters, m_Regional;
+
+            public void Add(in VoterGroup g)
+            {
                 if (g.HasHousingDensity)
                 {
-                    housingVoters += g.Count;
-                    housing += g.Count * (double)g.LogHousingDensity;
+                    m_HousingVoters += g.Count;
+                    m_Housing += g.Count * (double)g.LogHousingDensity;
                 }
                 if (g.HasRegionalPopulation)
                 {
-                    regionalVoters += g.Count;
-                    regional += g.Count * (double)g.LogRegionalPopulation;
+                    m_RegionalVoters += g.Count;
+                    m_Regional += g.Count * (double)g.LogRegionalPopulation;
                 }
             }
 
-            return new CityTraits(
-                housingVoters > 0 ? (float)(housing / housingVoters) : 0f,
-                regionalVoters > 0 ? (float)(regional / regionalVoters) : 0f);
+            public CityTraits Average() => new CityTraits(
+                m_HousingVoters > 0 ? (float)(m_Housing / m_HousingVoters) : 0f,
+                m_RegionalVoters > 0 ? (float)(m_Regional / m_RegionalVoters) : 0f);
         }
     }
 

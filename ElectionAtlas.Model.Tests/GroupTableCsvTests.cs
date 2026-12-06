@@ -13,8 +13,19 @@ namespace ElectionAtlas.Model.Tests
         {
             var groups = table.Groups.Select(g => new VoterGroup(g.District, g.Age, g.Education, g.WealthBand, g.Job, g.Count,
                 g.AvgHappiness, 0.05f + 0.7f * g.District + 0.01f * g.Education, 2000f * (g.District + 1) + 13.37f * g.WealthBand));
-            var profiles = Enumerable.Range(0, table.DistrictCount).Select(d => (DistrictProfile)(d % 7)).ToArray();
+            var profiles = Enumerable.Range(0, table.DistrictCount).Select(d => (DistrictProfile)(d % Enum.GetValues(typeof(DistrictProfile)).Length)).ToArray(); // every profile, Town and Agricultural included
             return new GroupTable(table.DistrictCount, groups, profiles);
+        }
+
+        [Fact]
+        public void RoundTrip_KeepsTheNewerProfiles()
+        {
+            var table = WithPlaces(TestCity.Random(districts: 2, seed: 3)).WithProfiles(new[] { DistrictProfile.Agricultural, DistrictProfile.Town });
+            var sw = new StringWriter();
+            GroupTableCsv.Write(sw, table, new[] { "Moshava", "Hatulya" }, "New Roxbury");
+            Assert.Contains("# profile 0: Agricultural", sw.ToString());
+            var back = GroupTableCsv.Read(new StringReader(sw.ToString()), out _, out _);
+            Assert.Equal(table.Profiles, back.Profiles);
         }
 
         [Fact]

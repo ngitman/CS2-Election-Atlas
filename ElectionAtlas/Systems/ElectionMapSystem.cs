@@ -296,9 +296,11 @@ namespace ElectionAtlas.Systems
 
         /// <summary>A district's fill and outline: its result color, the no-result grey, or (under the precinct layer) an
         /// outline only.</summary>
-        private void DistrictColors(uint? rgb, out Vector4 fill, out Vector4 edge)
+        private void DistrictColors(uint? rgb, out Vector4 fill, out Vector4 edge) => DistrictColorsFor(rgb, m_ShownPrecincts, out fill, out edge);
+
+        private static void DistrictColorsFor(uint? rgb, bool underPrecincts, out Vector4 fill, out Vector4 edge)
         {
-            if (m_ShownPrecincts)
+            if (underPrecincts)
             {
                 fill = Vector4.zero;
                 edge = ResultMapRenderer.Linear(kOutlineOnly, kEdgeAlpha);
@@ -513,7 +515,11 @@ namespace ElectionAtlas.Systems
             {
 #if DEV_TOOLS
                 if (precincts && m_Precincts.Draw()) m_DevPrecinctDraws++;
-                if (m_Districts.Draw()) m_DevDraws++;
+                if (m_Districts.Draw())
+                {
+                    m_DevDraws++;
+                    m_DevDrawsTotal++;
+                }
 #else
                 if (precincts) m_Precincts.Draw();
                 m_Districts.Draw();
@@ -533,6 +539,47 @@ namespace ElectionAtlas.Systems
         private int m_DevDraws, m_DevPrecinctDraws, m_DevRecolors, m_DevGeometryBuilds, m_DevFrames;
         private double m_DevRecolorMs;
         private float m_DevSince;
+        private long m_DevDrawsTotal;
+
+        /// <summary>What the autotest reads back from the map (Dev/DevCommandsSystem.AutoTest.cs).</summary>
+        internal struct DevState
+        {
+            public bool Disabled, Visible, DistrictsBuilt, PrecinctsBuilt;
+            public int DistrictTriangles, Districts, PrecinctTriangles;
+            public long DistrictDraws;
+        }
+
+        internal DevState DevProbe() => new DevState
+        {
+            Disabled = m_Disabled,
+            Visible = m_Visible,
+            DistrictsBuilt = m_Built,
+            PrecinctsBuilt = m_PrecinctPreview != null && m_PrecinctsBuiltFor == m_PrecinctPreview,
+            DistrictTriangles = m_Districts.Count,
+            Districts = m_Ranges.Count,
+            PrecinctTriangles = m_Precincts.Count,
+            DistrictDraws = m_DevDrawsTotal,
+        };
+
+        /// <summary>The fill the map gave a district's triangles; false when it has none for that district.</summary>
+        internal bool DevTryGetFill(Entity district, out Vector4 fill)
+        {
+            foreach (var range in m_Ranges)
+            {
+                if (range.Entity != district) continue;
+                fill = range.Fill;
+                return true;
+            }
+            fill = default;
+            return false;
+        }
+
+        /// <summary>The fill a district shows on the district layer for a result color, or with no result (null).</summary>
+        internal static Vector4 DevDistrictFill(uint? rgb)
+        {
+            DistrictColorsFor(rgb, false, out var fill, out _);
+            return fill;
+        }
 
         private void DevTick(bool rebuilt, bool recolored, long started)
         {

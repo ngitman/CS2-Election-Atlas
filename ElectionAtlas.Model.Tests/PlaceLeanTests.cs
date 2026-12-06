@@ -250,6 +250,15 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
+        public void Profile_AgriculturalTakesRurals_TownsGetNothing()
+        {
+            var w = With(w => { w.ProfileStrength = 1f; });
+            var g = At(1f, 50000f);
+            Assert.Equal(Lean(g, w, DistrictProfile.Rural), Lean(g, w, DistrictProfile.Agricultural));
+            Assert.Equal(Lean(g, Plain, DistrictProfile.Town), Lean(g, w, DistrictProfile.Town));
+        }
+
+        [Fact]
         public void Profile_StrengthScalesTheOffsets_AndZeroTurnsThemOff()
         {
             var g = At(1f, 50000f);

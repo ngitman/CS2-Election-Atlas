@@ -74,7 +74,8 @@ namespace ElectionAtlas.Model
     /// </summary>
     public sealed class FailureWeights
     {
-        public FailureReaction Reaction = FailureReaction.Uniform;
+        /// <summary>Uneven, with the coefficients below, was signed off by the owner on 2026-12-05 ("We should keep this on").</summary>
+        public FailureReaction Reaction = FailureReaction.Uneven;
 
         /// <summary>How gradually loyalty grows with the lead, in log-odds. At a lead of this much a group switches on 27% of the shock; smaller is sharper.</summary>
         public float LoyaltyScale = 0.5f;

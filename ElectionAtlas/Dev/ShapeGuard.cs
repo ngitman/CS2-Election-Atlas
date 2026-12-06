@@ -13,13 +13,33 @@ namespace ElectionAtlas.Dev
     internal static class ShapeGuard
     {
         private static readonly Dictionary<string, string> s_Shapes = new Dictionary<string, string>();
+        private static readonly Dictionary<string, Action<IJsonWriter>> s_Bindings = new Dictionary<string, Action<IJsonWriter>>();
+
+        /// <summary>Writes refused since the game started (the autotest compares the count before and after its run).</summary>
+        public static int Refused { get; private set; }
 
         /// <summary>Wraps a binding writer: checks it, then writes for real, or writes null if the check failed.</summary>
-        public static Action<IJsonWriter> Wrap(string binding, Action<IJsonWriter> write) => w =>
+        public static Action<IJsonWriter> Wrap(string binding, Action<IJsonWriter> write)
         {
-            if (Check(binding, write)) write(w);
-            else w.WriteNull();
-        };
+            s_Bindings[binding] = write;
+            return w =>
+            {
+                if (Check(binding, write)) write(w);
+                else w.WriteNull();
+            };
+        }
+
+        /// <summary>Checks every wrapped binding now, as its next write would be checked; returns the ones refused.</summary>
+        public static List<string> CheckAll()
+        {
+            var refused = new List<string>();
+            foreach (var binding in s_Bindings)
+                if (!Check(binding.Key, binding.Value)) refused.Add(binding.Key);
+            return refused;
+        }
+
+        /// <summary>The number of wrapped bindings <see cref="CheckAll"/> checks.</summary>
+        public static int BindingCount => s_Bindings.Count;
 
         /// <summary>True when <paramref name="write"/> keeps every shape; logs the problem otherwise.</summary>
         public static bool Check(string what, Action<IJsonWriter> write)
@@ -31,6 +51,7 @@ namespace ElectionAtlas.Dev
             }
             catch (Exception e)
             {
+                Refused++;
                 Mod.Log.Error($"[dev] UI write '{what}' refused before it reached the UI engine: {e.Message}");
                 return false;
             }

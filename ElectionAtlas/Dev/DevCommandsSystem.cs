@@ -86,6 +86,7 @@ namespace ElectionAtlas.Dev
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            AbortAutoTest();
             m_PrecinctExport.ResetFingerprint();
             m_Status.Update("Developer tools ready.");
         }

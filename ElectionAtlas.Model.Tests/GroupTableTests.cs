@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ElectionAtlas.Model;
 using Xunit;
 
@@ -114,6 +115,39 @@ namespace ElectionAtlas.Model.Tests
             // ln: (300 x ln 4 + 100 x ln 0.25) / 400 = 0.5 ln 4, so the geometric mean is 2.
             Assert.Equal(2f, table.Traits.HousingDensity, 3);
             Assert.Equal((float)Math.Exp((3 * Math.Log(100000) + Math.Log(10000)) / 4), table.Traits.RegionalPopulation, 0);
+        }
+
+        [Fact]
+        public void TraitsByDistrict_AreEachDistrictsOwnAverage_InOnePass()
+        {
+            var groups = new[]
+            {
+                TestCity.Group(count: 300, housingDensity: 4f, regionalPopulation: 100000f),
+                TestCity.Group(count: 100, housingDensity: 0.25f, regionalPopulation: 10000f, education: 3),
+                TestCity.Group(count: 50, housingDensity: 0.1f, regionalPopulation: 5000f, district: 2),
+                TestCity.Group(count: 20, district: 2, education: 4), // unmeasured: left out of district 2's averages
+            };
+            var byDistrict = CityTraits.ByDistrict(groups, 3);
+
+            Assert.Equal(3, byDistrict.Length);
+            Assert.Equal(CityTraits.Of(groups.Take(2).ToArray()), byDistrict[0]);
+            Assert.Equal(default(CityTraits), byDistrict[1]); // no groups
+            Assert.Equal(0.1f, byDistrict[2].HousingDensity, 4);
+            Assert.Equal(5000f, byDistrict[2].RegionalPopulation, 0);
+        }
+
+        [Fact]
+        public void WithProfiles_KeepsTheGroupsAndAverages()
+        {
+            var table = new GroupTable(2, new[] { TestCity.Group(housingDensity: 2f, regionalPopulation: 9000f), TestCity.Group(district: 1) });
+            var profiled = table.WithProfiles(new[] { DistrictProfile.Town, DistrictProfile.Agricultural });
+
+            Assert.Same(table.Groups, profiled.Groups);
+            Assert.Equal(table.Traits, profiled.Traits);
+            Assert.Equal(table.TotalVoters, profiled.TotalVoters);
+            Assert.Equal(new[] { DistrictProfile.Town, DistrictProfile.Agricultural }, profiled.Profiles);
+            Assert.All(table.Profiles, p => Assert.Equal(DistrictProfile.Unknown, p)); // the original is unchanged
+            Assert.Throws<ArgumentException>(() => table.WithProfiles(new[] { DistrictProfile.Urban }));
         }
 
         [Fact]
