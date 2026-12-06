@@ -346,7 +346,7 @@ namespace ElectionAtlas.Dev
             yield break;
         }
 
-        /// <summary>"Run poll": a poll comes back with sane numbers and is recorded for this month.</summary>
+        /// <summary>"Run poll": a poll comes back with sane numbers, and the poll history reaches this month.</summary>
         private IEnumerator CheckPoll()
         {
             m_DataChanged = true;
@@ -369,8 +369,14 @@ namespace ElectionAtlas.Dev
                 if (float.IsNaN(share) || share < 0f || share > 1f) valid = false;
             }
             Expect(valid && Math.Abs(sum - 1f) < 0.01f, $"vote intentions add up to {sum:0.000}");
-            Expect(m_Elections.Ledger.Polls.Latest?.MonthIndex == m_Elections.NowMonth, "the poll wasn't recorded for this month");
-            Note(status);
+            // The ledger keeps a poll only if it's newer than its latest, so a city whose latest poll is dated after today
+            // (dev clock moves, then a save) keeps that one; the history must still reach today.
+            int now = m_Elections.NowMonth;
+            var latest = m_Elections.Ledger.Polls.Latest;
+            Expect(latest != null && latest.MonthIndex >= now, $"the poll history ends at {(latest != null ? ElectionSchedule.Format(latest.MonthIndex) : "nothing")}, before today ({ElectionSchedule.Format(now)})");
+            Note(latest != null && latest.MonthIndex > now
+                ? $"{status} (not added to the history: its latest poll, {ElectionSchedule.Format(latest.MonthIndex)}, is dated after today)"
+                : status);
         }
 
         /// <summary>"Run election": one new election in the archive whose numbers hold together, colored by its winners.</summary>
