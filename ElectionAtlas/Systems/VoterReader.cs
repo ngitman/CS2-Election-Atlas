@@ -15,7 +15,9 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
+using AreaExtractor = Game.Areas.Extractor;
 using CitizenStudent = Game.Citizens.Student;
+using CommonOwner = Game.Common.Owner;
 using ObjectTransform = Game.Objects.Transform;
 using TerrainSystem = Game.Simulation.TerrainSystem;
 
@@ -32,8 +34,9 @@ namespace ElectionAtlas.Systems
     ///    so the main thread never waits.
     ///  - All at once on the calling thread (<see cref="ReadAll"/>): dev commands, CSV export, and fallbacks.
     ///
-    /// The same pass also gathers each district's land use (homes, how densely they're built, jobs located there)
-    /// for <see cref="DistrictProfiles"/>, so profiles cost no extra scan of the city, and where people live: each
+    /// The same pass also gathers each district's land use (homes, how densely they're built, jobs located there, and,
+    /// in one small job before the first slice, its farm and forestry fields) for <see cref="DistrictProfiles"/>, so
+    /// profiles cost no extra scan of the city, and where people live: each
     /// household's housing density, and its regional population (residents within about 5 km, from a coarse grid of
     /// the map that is box-blurred once per read). Voter groups carry their members' typical values (the mean of the
     /// logarithms), which add up the same whether households are grouped by district or, later, by precinct.
@@ -227,6 +230,46 @@ namespace ElectionAtlas.Systems
         }
 
         /// <summary>
+        /// Adds up each district's farm and forestry fields: the extractor areas whose prefab works fertile land or forest,
+        /// counted in the district of the building that owns them. A few hundred areas in a big city; runs once per read.
+        /// </summary>
+        [BurstCompile]
+        private struct FieldJob : IJob
+        {
+            [ReadOnly] public NativeArray<Entity> Fields;
+            [ReadOnly] public ComponentLookup<Geometry> Geometries;
+            [ReadOnly] public ComponentLookup<CommonOwner> Owners;
+            [ReadOnly] public ComponentLookup<PrefabRef> Prefabs;
+            [ReadOnly] public ComponentLookup<ExtractorAreaData> ExtractorAreas;
+            [ReadOnly] public ComponentLookup<CurrentDistrict> CurrentDistricts;
+            [ReadOnly] public NativeParallelHashMap<Entity, int> DistrictIndex;
+            public NativeArray<float> LandFields;
+
+            public void Execute()
+            {
+                for (int i = 0; i < Fields.Length; i++)
+                {
+                    var area = Fields[i];
+                    if (!Geometries.TryGetComponent(area, out var geometry) || !Prefabs.TryGetComponent(area, out var prefab)
+                        || !ExtractorAreas.TryGetComponent(prefab.m_Prefab, out var data)
+                        || (data.m_MapFeature != MapFeature.FertileLand && data.m_MapFeature != MapFeature.Forest))
+                        continue;
+
+                    // Up the owners to the first one standing in a district: the farm or forestry building itself, or
+                    // the building an upgrade or sub-object hangs from.
+                    var owner = area;
+                    for (int depth = 0; depth < 4 && Owners.TryGetComponent(owner, out var next); depth++)
+                    {
+                        owner = next.m_Owner;
+                        if (!CurrentDistricts.TryGetComponent(owner, out var current)) continue;
+                        if (DistrictIndex.TryGetValue(current.m_District, out int d)) LandFields[d] += geometry.m_SurfaceArea;
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Regional population per grid cell: the residents of every cell within <see cref="Radius"/> cells either way,
         /// as two sliding-window passes (rows, then columns), then its logarithm (-1 where nobody lives around). Cells off
         /// the map count as empty.
@@ -319,6 +362,7 @@ namespace ElectionAtlas.Systems
         private readonly TerrainSystem m_Terrain;
         private readonly EntityQuery m_HouseholdQuery;
         private readonly EntityQuery m_DistrictQuery;
+        private readonly EntityQuery m_FieldQuery;
 
         // Reused across reads.
         private NativeArray<Entity> m_Snapshot;
@@ -336,6 +380,8 @@ namespace ElectionAtlas.Systems
         private NativeArray<int> m_LandHouseholds;
         private NativeArray<float> m_LandDensity;
         private NativeArray<int> m_LandJobs;
+        private NativeArray<Entity> m_Fields;
+        private NativeArray<float> m_LandFields;
         private float[] m_DistrictArea;
         private DistrictInfo[] m_Districts;
         private string[] m_DistrictNames;
@@ -364,6 +410,15 @@ namespace ElectionAtlas.Systems
             m_DistrictQuery = m_EntityManager.CreateEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<District>() },
+                None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
+            });
+            m_FieldQuery = m_EntityManager.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[]
+                {
+                    ComponentType.ReadOnly<AreaExtractor>(), ComponentType.ReadOnly<Geometry>(),
+                    ComponentType.ReadOnly<CommonOwner>(), ComponentType.ReadOnly<PrefabRef>(),
+                },
                 None = new[] { ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>() },
             });
 
@@ -458,6 +513,8 @@ namespace ElectionAtlas.Systems
             m_LandHouseholds = new NativeArray<int>(m_Districts.Length, Allocator.Persistent);
             m_LandDensity = new NativeArray<float>(m_Districts.Length, Allocator.Persistent);
             m_LandJobs = new NativeArray<int>(m_Districts.Length * 3, Allocator.Persistent);
+            m_LandFields = new NativeArray<float>(m_Districts.Length, Allocator.Persistent);
+            m_Fields = m_FieldQuery.ToEntityArray(Allocator.Persistent);
 
             InProgress = true;
         }
@@ -469,8 +526,9 @@ namespace ElectionAtlas.Systems
         public JobHandle ScheduleStep(int maxHouseholds, JobHandle dependency)
         {
             if (!InProgress || m_Next >= m_Snapshot.Length) return dependency;
-            var job = SliceJob(maxHouseholds);
-            m_Pending = job.Schedule(JobHandle.CombineDependencies(dependency, m_Pending));
+            var after = JobHandle.CombineDependencies(dependency, m_Pending);
+            if (m_Next == 0) after = FieldsJob().Schedule(after); // the fields, once, ahead of the first slice
+            m_Pending = SliceJob(maxHouseholds).Schedule(after);
             return m_Pending;
         }
 
@@ -553,6 +611,8 @@ namespace ElectionAtlas.Systems
                 Stats.Commuters = m_Stats[kCommuters];
                 Stats.WealthSorted = sorted.ToArray();
 
+                var table = GroupTable.FromSlots(districts.Length, slots.ToArray());
+                var places = CityTraits.ByDistrict(table.Groups, districts.Length);
                 var land = new DistrictLandUse[districts.Length];
                 var profiles = new DistrictProfile[districts.Length];
                 for (int i = 0; i < land.Length; i++)
@@ -565,12 +625,14 @@ namespace ElectionAtlas.Systems
                         IndustrialJobs = m_LandJobs[i * 3],
                         OfficeJobs = m_LandJobs[i * 3 + 1],
                         CommercialJobs = m_LandJobs[i * 3 + 2],
+                        FieldsM2 = m_LandFields[i],
+                        RegionalShare = DistrictProfiles.RegionalShare(places[i], table.Traits),
                     };
                     profiles[i] = districts[i].IsSeat ? DistrictProfiles.Classify(land[i], ProfileConfig) : DistrictProfile.Unknown;
                 }
                 LandUse = land;
 
-                return GroupTable.FromSlots(districts.Length, slots.ToArray(), profiles);
+                return table.WithProfiles(profiles);
             }
             finally
             {
@@ -606,6 +668,10 @@ namespace ElectionAtlas.Systems
             em.CompleteDependencyBeforeRO<CitizenStudent>();
             em.CompleteDependencyBeforeRO<PrefabRef>();
             em.CompleteDependencyBeforeRO<ObjectTransform>();
+            em.CompleteDependencyBeforeRO<Geometry>();
+            em.CompleteDependencyBeforeRO<CommonOwner>();
+            em.CompleteDependencyBeforeRO<ExtractorAreaData>();
+            FieldsJob().Run();
             SliceJob(int.MaxValue).Run();
             return Finish(out districts, out districtNames);
         }
@@ -639,6 +705,19 @@ namespace ElectionAtlas.Systems
             try { return m_NameSystem.GetRenderedLabelName(district); }
             catch { return $"District {district.Index}"; }
         }
+
+        /// <summary>The fields job for this read, with fresh lookups from the owning system.</summary>
+        private FieldJob FieldsJob() => new FieldJob
+        {
+            Fields = m_Fields,
+            Geometries = m_Owner.GetComponentLookup<Geometry>(true),
+            Owners = m_Owner.GetComponentLookup<CommonOwner>(true),
+            Prefabs = m_Owner.GetComponentLookup<PrefabRef>(true),
+            ExtractorAreas = m_Owner.GetComponentLookup<ExtractorAreaData>(true),
+            CurrentDistricts = m_Owner.GetComponentLookup<CurrentDistrict>(true),
+            DistrictIndex = m_DistrictIndex,
+            LandFields = m_LandFields,
+        };
 
         /// <summary>The next slice's job, with fresh lookups from the owning system.</summary>
         private ReadSliceJob SliceJob(int maxHouseholds)
@@ -716,6 +795,8 @@ namespace ElectionAtlas.Systems
             if (m_LandHouseholds.IsCreated) m_LandHouseholds.Dispose();
             if (m_LandDensity.IsCreated) m_LandDensity.Dispose();
             if (m_LandJobs.IsCreated) m_LandJobs.Dispose();
+            if (m_LandFields.IsCreated) m_LandFields.Dispose();
+            if (m_Fields.IsCreated) m_Fields.Dispose();
         }
     }
 }

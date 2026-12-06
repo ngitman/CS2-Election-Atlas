@@ -17,8 +17,6 @@ namespace ElectionAtlas.Model
         {
             if (districtCount < 1) throw new ArgumentOutOfRangeException(nameof(districtCount));
             if (groups == null) throw new ArgumentNullException(nameof(groups));
-            if (profiles != null && profiles.Count != districtCount)
-                throw new ArgumentException($"Need one profile per district ({districtCount}), got {profiles.Count}.", nameof(profiles));
 
             var list = new List<VoterGroup>();
             long total = 0;
@@ -36,10 +34,29 @@ namespace ElectionAtlas.Model
             m_Groups = list.ToArray();
             TotalVoters = total;
             Traits = CityTraits.Of(m_Groups);
+            m_Profiles = CopyProfiles(districtCount, profiles);
+        }
 
-            m_Profiles = new DistrictProfile[districtCount];
+        private GroupTable(GroupTable source, IReadOnlyList<DistrictProfile> profiles)
+        {
+            DistrictCount = source.DistrictCount;
+            m_Groups = source.m_Groups;
+            TotalVoters = source.TotalVoters;
+            Traits = source.Traits;
+            m_Profiles = CopyProfiles(DistrictCount, profiles);
+        }
+
+        /// <summary>The same groups with these district profiles: they share the groups and averages, nothing is recounted.</summary>
+        public GroupTable WithProfiles(IReadOnlyList<DistrictProfile> profiles) => new GroupTable(this, profiles);
+
+        private static DistrictProfile[] CopyProfiles(int districtCount, IReadOnlyList<DistrictProfile> profiles)
+        {
+            if (profiles != null && profiles.Count != districtCount)
+                throw new ArgumentException($"Need one profile per district ({districtCount}), got {profiles.Count}.", nameof(profiles));
+            var copy = new DistrictProfile[districtCount];
             if (profiles != null)
-                for (int d = 0; d < districtCount; d++) m_Profiles[d] = profiles[d];
+                for (int d = 0; d < districtCount; d++) copy[d] = profiles[d];
+            return copy;
         }
 
         public int DistrictCount { get; }

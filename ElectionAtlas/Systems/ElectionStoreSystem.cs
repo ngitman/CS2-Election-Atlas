@@ -166,6 +166,12 @@ namespace ElectionAtlas.Systems
             }
         }
 
+#if DEV_TOOLS
+        /// <summary>Dev builds: the save reader on its own, without staging the result for a load (the autotest's in-memory
+        /// round trip, Dev/SaveRoundTrip). Null when the data wasn't included.</summary>
+        internal static ElectionLedger DevRead<TReader>(TReader reader) where TReader : IReader => Read(reader, out _, out _);
+#endif
+
         /// <param name="remap">v3+: the saved ids mapped to the loaded districts, already applied to the ledger.
         /// Null for older formats, whose ids are still the ones they were saved with.</param>
         private static ElectionLedger Read<TReader>(TReader reader, out int version, out DistrictRemap remap) where TReader : IReader

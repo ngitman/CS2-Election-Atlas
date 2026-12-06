@@ -142,8 +142,9 @@ namespace ElectionAtlas.Model
         public float RegionalCulture = 0.3f;
 
         // District-profile residual: a small lean for the kind of place a district is, on top of who lives there.
-        // Suburbs get none by design; their lean comes from their residents. Unknown districts and residents outside
-        // every district get none either. ProfileStrength multiplies every offset: 0 turns the residual off.
+        // Suburbs get none by design; their lean comes from their residents. Towns get none (the regional term already
+        // measures remoteness), and Agricultural districts take Rural's. Unknown districts and residents outside every
+        // district get none either. ProfileStrength multiplies every offset: 0 turns the residual off.
         public float ProfileStrength = 0f;
         public float ProfileUrbanCoreEconomic = -0.10f;
         public float ProfileUrbanCoreSocial = -0.05f;

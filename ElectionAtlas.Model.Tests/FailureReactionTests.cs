@@ -42,9 +42,14 @@ namespace ElectionAtlas.Model.Tests
         }
 
         [Fact]
-        public void Default_IsUniformUntilTheOwnerSignsOff()
+        public void Defaults_AreTheSignedOffReaction()
         {
-            Assert.Equal(FailureReaction.Uniform, new ModelConfig().Failure.Reaction);
+            // Owner sign-off, 2026-12-05: the uneven reaction is on by default, with the calibrated coefficients.
+            var failure = new ModelConfig().Failure;
+            Assert.Equal(FailureReaction.Uneven, failure.Reaction);
+            Assert.Equal(0.5f, failure.LoyaltyScale);
+            Assert.Equal(0.3f, failure.StayHome);
+            Assert.Equal(0.1f, failure.Mobilization);
         }
 
         [Theory]
