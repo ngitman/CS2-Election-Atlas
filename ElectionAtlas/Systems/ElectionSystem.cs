@@ -39,7 +39,7 @@ namespace ElectionAtlas.Systems
 
         private const int kIdleInterval = 512;
         private const int kReadInterval = 16;
-        private const int kSliceHouseholds = 1024;  // about 0.8 ms of worker time per slice on New Roxbury
+        private const int kSliceHouseholds = 1024;  // about 0.8 ms of worker time per slice in a large test city (~330k voters)
         private const float kCensusStart = 0.75f;  // census starts once the month is this far along
 
         private CityHallSystem m_CityHall;
