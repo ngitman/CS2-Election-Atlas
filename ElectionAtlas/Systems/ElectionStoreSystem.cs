@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Precincts;
 using Game;
 using Unity.Collections;
 using Entity = Unity.Entities.Entity;
@@ -30,6 +31,7 @@ namespace ElectionAtlas.Systems
     /// default lineup in the mod settings uses the same text), so both are validated by one reader. A lineup that
     /// fails to read leaves the city on the default lineup and keeps its history. v1–v3 saves have none, so the
     /// city takes the default once it loads (<see cref="ElectionLedger.Lineup"/>) and the next save writes it.
+    /// v5 adds each election's precinct boundaries and returns. Older saves still have their district results.
     /// </summary>
     public partial class ElectionStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
     {
@@ -37,6 +39,7 @@ namespace ElectionAtlas.Systems
 
         // Sanity limits: a block claiming more than these is corrupt, not a big city.
         private const int kMaxElections = 100000, kMaxParties = PartyLineupSettings.MaxParties, kMaxDistricts = 100000, kMaxPolls = 1000000;
+        private const int kMaxPrecincts = 100000, kMaxPrecinctRings = 100000, kMaxRingCoordinates = 2_000_000;
 
         private ElectionSystem m_Elections;
 
@@ -126,6 +129,8 @@ namespace ElectionAtlas.Systems
                     writer.Write(d.PartyVotes.Length);
                     foreach (long v in d.PartyVotes) WriteLong(writer, v);
                 }
+
+                WritePrecincts(writer, s);
             }
 
             writer.Write(l.Polls.Count);
@@ -245,7 +250,9 @@ namespace ElectionAtlas.Systems
                     districts[d] = new DistrictSnapshot(districtId, name, eligible, votes, winner, margin, unchecked((uint)color));
                 }
 
-                l.Archive.Add(new ElectionSnapshot(number, year, month, (GoverningRule)rule, seed, target, governing, parties, districts));
+                var snapshot = new ElectionSnapshot(number, year, month, (GoverningRule)rule, seed, target, governing, parties, districts);
+                if (version >= 5) ReadPrecincts(reader, snapshot);
+                l.Archive.Add(snapshot);
             }
 
             reader.Read(out int polls);
@@ -288,6 +295,56 @@ namespace ElectionAtlas.Systems
         }
 
         /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
+        private static void WritePrecincts<TWriter>(TWriter writer, ElectionSnapshot election) where TWriter : IWriter
+        {
+            writer.Write(election.Precincts.Count);
+            foreach (var precinct in election.Precincts)
+            {
+                writer.Write(precinct.District);
+                writer.Write(precinct.Number);
+                WriteLong(writer, precinct.Tally.Eligible);
+                writer.Write(unchecked((int)precinct.MapColor));
+                foreach (long votes in precinct.PartyVotes) WriteLong(writer, votes);
+                writer.Write(precinct.Rings.Length);
+                foreach (var ring in precinct.Rings)
+                {
+                    writer.Write(ring.Length);
+                    foreach (int coordinate in ring) writer.Write(coordinate);
+                }
+            }
+        }
+
+        private static void ReadPrecincts<TReader>(TReader reader, ElectionSnapshot election) where TReader : IReader
+        {
+            reader.Read(out int count);
+            Check(count, kMaxPrecincts, "precincts");
+            if (count == 0) return;
+            var precincts = new PrecinctSnapshot[count];
+            for (int q = 0; q < count; q++)
+            {
+                reader.Read(out int district);
+                reader.Read(out int number);
+                long eligible = ReadLong(reader);
+                reader.Read(out int color);
+                var votes = new long[election.Parties.Length];
+                for (int p = 0; p < votes.Length; p++) votes[p] = ReadLong(reader);
+                reader.Read(out int ringCount);
+                Check(ringCount, kMaxPrecinctRings, "precinct rings");
+                var rings = new int[ringCount][];
+                for (int r = 0; r < ringCount; r++)
+                {
+                    reader.Read(out int length);
+                    Check(length, kMaxRingCoordinates, "precinct ring coordinates");
+                    if (length < 6 || length % 2 != 0) throw new FormatException("Invalid precinct ring.");
+                    var ring = new int[length];
+                    for (int i = 0; i < length; i++) reader.Read(out ring[i]);
+                    rings[r] = ring;
+                }
+                precincts[q] = new PrecinctSnapshot(district, number, rings, eligible, votes, unchecked((uint)color));
+            }
+            election.RecordPrecincts(precincts);
+        }
+
         private static Party[] ReadLineup<TReader>(TReader reader) where TReader : IReader
         {
             string text = ReadString(reader);

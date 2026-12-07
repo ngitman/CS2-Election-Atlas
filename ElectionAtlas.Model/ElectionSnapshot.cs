@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ElectionAtlas.Model.Precincts;
 
 namespace ElectionAtlas.Model
 {
@@ -164,6 +165,20 @@ namespace ElectionAtlas.Model
         public PartySnapshot[] Parties { get; }
         public DistrictSnapshot[] Districts { get; }
 
+        /// <summary>The election's precinct returns, empty for elections recorded without a precinct map.</summary>
+        public IReadOnlyList<PrecinctSnapshot> Precincts { get; private set; } = Array.Empty<PrecinctSnapshot>();
+
+        /// <summary>Attaches the precinct returns computed from the same census after the district count was captured.</summary>
+        public void RecordPrecincts(PrecinctSnapshot[] precincts)
+        {
+            if (Precincts.Count != 0) throw new InvalidOperationException("Precinct returns have already been recorded.");
+            foreach (var precinct in precincts)
+                if ((uint)precinct.District >= (uint)Districts.Length || !Districts[precinct.District].IsSeat ||
+                    precinct.Number <= 0 || precinct.PartyVotes.Length != Parties.Length)
+                    throw new ArgumentException("A precinct must match the election's districts and parties.", nameof(precincts));
+            Precincts = Array.AsReadOnly(precincts);
+        }
+
         // Totals below are sums of the stored district counts, worked out once when the snapshot is built.
         public long Eligible { get; }
         public long Votes { get; }
@@ -180,7 +195,10 @@ namespace ElectionAtlas.Model
         {
             var districts = new DistrictSnapshot[Districts.Length];
             for (int i = 0; i < districts.Length; i++) districts[i] = Districts[i].WithId(remap.Map(Districts[i].DistrictId));
-            return new ElectionSnapshot(Number, Year, Month, Rule, Seed, TargetTurnout, GoverningPartyIndex, Parties, districts);
+            return new ElectionSnapshot(Number, Year, Month, Rule, Seed, TargetTurnout, GoverningPartyIndex, Parties, districts)
+            {
+                Precincts = Precincts,
+            };
         }
 
         /// <summary>

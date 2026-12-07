@@ -115,11 +115,9 @@ namespace ElectionAtlas.Systems
             public NativeList<Member> Voters;
             public NativeArray<int> Stats;
 
-#if DEV_TOOLS
             // Each household's home building, in household order.
             public bool RecordHomes;
             public NativeList<Entity> HomeBuilding;
-#endif
 
             // Land use per district index: households, sum of homes-per-lot-cell, jobs by sector (x3).
             public NativeArray<int> LandHouseholds;
@@ -146,9 +144,7 @@ namespace ElectionAtlas.Systems
                     float density = HomesPerCell(renter.m_Property);
                     int cell = Transforms.TryGetComponent(renter.m_Property, out var transform) ? CellOf(transform.m_Position) : -1;
                     Homes.Add(new Home { District = district, Cell = cell, Density = density, LogDensity = density > 0f ? math.log(density) : 0f });
-#if DEV_TOOLS
                     if (RecordHomes) HomeBuilding.Add(renter.m_Property);
-#endif
                     LandHouseholds[district]++;
                     LandDensity[district] += density;
 
@@ -316,11 +312,9 @@ namespace ElectionAtlas.Systems
             public NativeArray<GroupSums> Slots;
             public NativeArray<bool> RanInBurst;
 
-#if DEV_TOOLS
             // Each voter's group key.
             public bool RecordKeys;
             public NativeArray<int> VoterKey;
-#endif
 
             public void Execute()
             {
@@ -342,9 +336,7 @@ namespace ElectionAtlas.Systems
                     var sums = Slots[key];
                     sums.Add(m.Happiness, home.LogDensity, home.Density > 0f, logRegional, logRegional >= 0f);
                     Slots[key] = sums;
-#if DEV_TOOLS
                     if (RecordKeys) VoterKey[i] = key;
-#endif
                 }
             }
 
@@ -369,9 +361,7 @@ namespace ElectionAtlas.Systems
         private NativeList<int> m_Wealth;
         private NativeList<Home> m_Homes;
         private NativeList<Member> m_Voters;
-#if DEV_TOOLS
         private NativeList<Entity> m_HomeBuilding;
-#endif
         private NativeArray<int> m_Stats;
         private NativeParallelHashMap<Entity, int> m_DistrictIndex;
         private NativeArray<int> m_RegionResidents;
@@ -425,9 +415,7 @@ namespace ElectionAtlas.Systems
             m_Wealth = new NativeList<int>(1024, Allocator.Persistent);
             m_Homes = new NativeList<Home>(1024, Allocator.Persistent);
             m_Voters = new NativeList<Member>(4096, Allocator.Persistent);
-#if DEV_TOOLS
             m_HomeBuilding = new NativeList<Entity>(0, Allocator.Persistent);
-#endif
             m_Stats = new NativeArray<int>(kStatCount, Allocator.Persistent);
             m_DistrictIndex = new NativeParallelHashMap<Entity, int>(64, Allocator.Persistent);
         }
@@ -447,9 +435,8 @@ namespace ElectionAtlas.Systems
         /// <summary>Land use per district from the last finished read, same order as its districts.</summary>
         public DistrictLandUse[] LandUse { get; private set; } = Array.Empty<DistrictLandUse>();
 
-#if DEV_TOOLS
         /// <summary>Where each household lives and each voter's group, kept only by a reader that sets
-        /// <see cref="RecordHomes"/> (the dev precinct export). The census never does.</summary>
+        /// <see cref="RecordHomes"/> for precinct preparation.</summary>
         public sealed class HomeRecords
         {
             public Entity[] HouseholdHome = Array.Empty<Entity>();
@@ -459,12 +446,18 @@ namespace ElectionAtlas.Systems
             public byte[] VoterHappiness = Array.Empty<byte>();
         }
 
-        /// <summary>Record homes and voter keys on the next reads (dev precinct export only).</summary>
-        public bool RecordHomes { get; set; }
+        /// <summary>Whether this read records home locations and voter keys for precinct preparation.</summary>
+        private bool RecordHomes { get; set; }
 
         /// <summary>The last finished read's homes, when <see cref="RecordHomes"/> was on; otherwise null.</summary>
         public HomeRecords Homes { get; private set; }
-#endif
+
+        public HomeRecords TakeHomes()
+        {
+            var homes = Homes;
+            Homes = null;
+            return homes;
+        }
 
         /// <summary>The thresholds the reader classifies district profiles with; the table it returns carries the result.</summary>
         public ProfileConfig ProfileConfig { get; } = new ProfileConfig();
@@ -474,18 +467,17 @@ namespace ElectionAtlas.Systems
             $"{m_GridWidth}x{m_GridHeight} cells of {kRegionCellMeters:0} m from ({m_GridOrigin.x:0}, {m_GridOrigin.y:0}), box radius {kRegionRadiusCells} cells";
 
         /// <summary>Snapshots the households and districts and clears the buffers. Then schedule steps, then finish.</summary>
-        public void Begin()
+        public void Begin(bool recordHomes = false)
         {
             Cancel();
+            RecordHomes = recordHomes;
             m_Snapshot = m_HouseholdQuery.ToEntityArray(Allocator.Persistent);
             m_Next = 0;
             m_Wealth.Clear();
             m_Homes.Clear();
             m_Voters.Clear();
-#if DEV_TOOLS
             m_HomeBuilding.Clear();
             Homes = null;
-#endif
             for (int i = 0; i < kStatCount; i++) m_Stats[i] = 0;
             BeginRegionGrid();
 
@@ -546,10 +538,8 @@ namespace ElectionAtlas.Systems
             var regional = new NativeArray<int>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var logRegional = new NativeArray<float>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
             var ranInBurst = new NativeArray<bool>(1, Allocator.TempJob);
-#if DEV_TOOLS
             bool record = RecordHomes && m_HomeBuilding.Length == m_Wealth.Length;
             var voterKey = new NativeArray<int>(record ? Math.Max(1, m_Voters.Length) : 1, Allocator.TempJob);
-#endif
             try
             {
                 new RegionBlurJob
@@ -572,13 +562,10 @@ namespace ElectionAtlas.Systems
                     SortedWealth = sorted,
                     Slots = slots,
                     RanInBurst = ranInBurst,
-#if DEV_TOOLS
                     RecordKeys = record,
                     VoterKey = voterKey,
-#endif
                 }.Run();
 
-#if DEV_TOOLS
                 if (record)
                 {
                     var homes = new HomeRecords
@@ -599,7 +586,6 @@ namespace ElectionAtlas.Systems
                     }
                     Homes = homes;
                 }
-#endif
 
                 LastReadUsedBurst = ranInBurst[0];
                 Stats.Households = m_Wealth.Length;
@@ -642,9 +628,7 @@ namespace ElectionAtlas.Systems
                 regional.Dispose();
                 logRegional.Dispose();
                 ranInBurst.Dispose();
-#if DEV_TOOLS
                 voterKey.Dispose();
-#endif
                 DisposeSnapshot();
                 DisposeLand();
             }
@@ -654,9 +638,9 @@ namespace ElectionAtlas.Systems
         /// Reads the whole city now, on the calling thread (waits only for jobs writing what it reads).
         /// Use a reader of your own, not the one a scheduled census is using.
         /// </summary>
-        public GroupTable ReadAll(out DistrictInfo[] districts, out string[] districtNames)
+        public GroupTable ReadAll(out DistrictInfo[] districts, out string[] districtNames, bool recordHomes = false)
         {
-            Begin();
+            Begin(recordHomes);
             var em = m_EntityManager;
             em.CompleteDependencyBeforeRO<Household>();
             em.CompleteDependencyBeforeRO<PropertyRenter>();
@@ -691,9 +675,7 @@ namespace ElectionAtlas.Systems
             m_Wealth.Dispose();
             m_Homes.Dispose();
             m_Voters.Dispose();
-#if DEV_TOOLS
             m_HomeBuilding.Dispose();
-#endif
             m_Stats.Dispose();
             m_DistrictIndex.Dispose();
             if (m_RegionResidents.IsCreated) m_RegionResidents.Dispose();
@@ -756,10 +738,8 @@ namespace ElectionAtlas.Systems
                 Homes = m_Homes,
                 Voters = m_Voters,
                 Stats = m_Stats,
-#if DEV_TOOLS
                 RecordHomes = RecordHomes,
                 HomeBuilding = m_HomeBuilding,
-#endif
                 LandHouseholds = m_LandHouseholds,
                 LandDensity = m_LandDensity,
                 LandJobs = m_LandJobs,

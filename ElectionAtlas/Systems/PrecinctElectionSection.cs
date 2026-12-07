@@ -21,6 +21,7 @@ namespace ElectionAtlas.Systems
         private Entity m_ResolvedFor;
         private PrecinctMapPreview m_ResolvedPreview;
         private int m_Precinct = -1;
+        private bool m_Reported;
 
         // The last precinct clicked on the map itself, and the district selected to stand for it.
         private Entity m_PickedDistrict;
@@ -67,16 +68,22 @@ namespace ElectionAtlas.Systems
             base.OnUpdate();
             var e = selectedEntity;
             var preview = m_ElectionUI.VisiblePrecincts;
-            if (e != m_ResolvedFor || preview != m_ResolvedPreview)
+            bool layerChanged = preview != m_ResolvedPreview;
+            bool selectionChanged = e != m_ResolvedFor;
+            if (selectionChanged || layerChanged)
             {
-                bool layerChanged = preview != m_ResolvedPreview;
                 m_ResolvedFor = e;
                 m_ResolvedPreview = preview;
                 m_Precinct = preview == null ? -1 : PrecinctOf(preview, e);
-                m_Map.HighlightPrecinct(m_Precinct, e);
-                if (layerChanged) m_InfoUISystem.RequestUpdate(); // a new selection refreshes the panel by itself
             }
-            visible = m_Precinct >= 0;
+            bool reported = m_Precinct >= 0 && preview.IsReported(m_Precinct, m_ElectionUI.MapReplay);
+            if (reported != m_Reported || selectionChanged || layerChanged)
+            {
+                m_Map.HighlightPrecinct(reported ? m_Precinct : -1, e);
+                if (layerChanged || !selectionChanged) m_InfoUISystem.RequestUpdate();
+                m_Reported = reported;
+            }
+            visible = reported;
         }
 
         /// <summary>A home through the plan (exact), another building by the shape it stands in, a district only while it
@@ -94,7 +101,7 @@ namespace ElectionAtlas.Systems
         protected override void OnProcess()
         {
             var preview = m_ResolvedPreview;
-            if (preview == null || m_Precinct < 0) return;
+            if (preview == null || !m_Reported) return;
             m_View = preview.Views[m_Precinct];
             m_Parties = preview.ElectionParties;
             m_Caption = preview.Caption;
@@ -117,7 +124,7 @@ namespace ElectionAtlas.Systems
 
         private void WriteProperties(IJsonWriter writer, bool nullsOnly)
         {
-            var view = nullsOnly ? null : m_View;
+            var view = nullsOnly || !m_Reported ? null : m_View;
             writer.Prop("hasData", view != null);
             writer.Prop("caption", view != null ? m_Caption ?? "" : "");
             writer.PropertyName("precinct");

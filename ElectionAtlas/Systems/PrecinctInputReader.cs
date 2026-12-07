@@ -1,4 +1,3 @@
-#if DEV_TOOLS
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -6,7 +5,6 @@ using System.IO;
 using Colossal.Mathematics;
 using ElectionAtlas.Model;
 using ElectionAtlas.Model.Precincts;
-using ElectionAtlas.Systems;
 using Game.Areas;
 using Game.Buildings;
 using Game.Common;
@@ -33,16 +31,13 @@ using Hospital = Game.Buildings.Hospital;
 using Park = Game.Buildings.Park;
 using PoliceStation = Game.Buildings.PoliceStation;
 
-namespace ElectionAtlas.Dev
+namespace ElectionAtlas.Systems
 {
     /// <summary>
-    /// Dev builds only (DEV_TOOLS). "Export precinct inputs" for the Lab's precinct experiment (PRECINCTS.md section 12,
-    /// phase 2): surface roads and ground-level rail with sampled polylines, homes (road edge, side, curve position,
-    /// position, district, members' voter-group slots), district rings, polling place candidates and zone cells, written
-    /// with the Model's <see cref="PrecinctInputFile"/>. Road and zone data are copied by read-only Burst jobs; the voters
-    /// come from the one voter reader. Nothing is written to the game.
+    /// Copies the district outlines, network, zone cells and voter locations for the managed precinct planner.
+    /// The copies belong to the census that produced the election's district results.
     /// </summary>
-    internal sealed class PrecinctExport
+    internal sealed class PrecinctInputReader
     {
         private const float kTurnCos = 0.99619f; // cos 5 degrees: a new polyline point when the curve turns more than this
         private const float kMaxStep = 32f;      // and at least every 32 m
@@ -51,10 +46,12 @@ namespace ElectionAtlas.Dev
         private readonly EntityManager m_EntityManager;
         private readonly NameSystem m_NameSystem;
         private readonly EntityQuery m_RoadQuery, m_ZoneQuery, m_CandidateQuery;
+#if DEV_TOOLS
         private ulong m_LastFingerprint;
         private bool m_HasFingerprint;
+#endif
 
-        public PrecinctExport(SystemBase owner)
+        public PrecinctInputReader(SystemBase owner)
         {
             m_Owner = owner;
             m_EntityManager = owner.EntityManager;
@@ -119,6 +116,7 @@ namespace ElectionAtlas.Dev
             }.Run(m_RoadQuery);
         }
 
+#if DEV_TOOLS
         public void ResetFingerprint() => m_HasFingerprint = false;
 
         /// <summary>Logs the fingerprint and whether it changed since the last check.</summary>
@@ -181,6 +179,20 @@ namespace ElectionAtlas.Dev
         public PrecinctInput BuildInput(VoterReader reader, string city, string source, out GroupTable table, out DistrictInfo[] districts, out string timing)
         {
             var total = Stopwatch.StartNew();
+            table = reader.ReadAll(out districts, out _, recordHomes: true);
+            var input = Capture(reader.Homes, districts, out timing);
+            input.Source = source;
+            input.City = city ?? "";
+            input.RoadFingerprint = RoadNetworkFingerprint.Compute(input.Nodes, input.Edges, input.Points);
+            timing += $", total with voters {total.Elapsed.TotalMilliseconds:0} ms";
+            return input;
+        }
+#endif
+
+        public PrecinctInput Capture(VoterReader.HomeRecords homes, DistrictInfo[] districts, out string timing)
+        {
+            if (homes == null) throw new ArgumentNullException(nameof(homes));
+            var total = Stopwatch.StartNew();
             var em = m_EntityManager;
             em.CompleteDependencyBeforeRO<Building>();
             em.CompleteDependencyBeforeRO<ObjectTransform>();
@@ -189,15 +201,7 @@ namespace ElectionAtlas.Dev
             em.CompleteDependencyBeforeRO<CurrentDistrict>();
             em.CompleteDependencyBeforeRO<AreaNode>();
 
-            // Voters through the one reader, recording where each household lives.
-            reader.RecordHomes = true;
-            string[] names;
-            try { table = reader.ReadAll(out districts, out names); }
-            finally { reader.RecordHomes = false; }
-            var homes = reader.Homes ?? throw new InvalidOperationException("The voter reader kept no homes.");
-            double votersMs = total.Elapsed.TotalMilliseconds;
-
-            var input = new PrecinctInput { Source = source, City = city ?? "" };
+            var input = new PrecinctInput();
             var edgeIndex = new NativeParallelHashMap<Entity, int>(1024, Allocator.TempJob);
             var nodeIndex = new NativeParallelHashMap<Entity, int>(1024, Allocator.TempJob);
             var nodes = new NativeList<RoadNode>(1024, Allocator.TempJob);
@@ -339,7 +343,7 @@ namespace ElectionAtlas.Dev
                         for (int i = 0; i < outline.Length; i++)
                             ring.Add(new RingPoint { X = Cm(outline[i].m_Position.x), Z = Cm(outline[i].m_Position.z) });
                     }
-                    districtInputs[d] = new DistrictInput { Id = districts[d].Id, Name = names[d], FirstRingPoint = first, RingPointCount = ring.Count - first };
+                    districtInputs[d] = new DistrictInput { Id = districts[d].Id, Name = districts[d].Name, FirstRingPoint = first, RingPointCount = ring.Count - first };
                 }
                 input.Districts = districtInputs;
                 input.RingPoints = ring.ToArray();
@@ -363,8 +367,7 @@ namespace ElectionAtlas.Dev
             }
 
             input.Validate();
-            input.RoadFingerprint = RoadNetworkFingerprint.Compute(input.Nodes, input.Edges, input.Points);
-            timing = $"voters {votersMs:0} ms, roads {roadsMs:0.0} ms, zones {zonesMs:0.0} ms, homes and candidates {buildingsMs:0.0} ms, input {total.Elapsed.TotalMilliseconds:0} ms";
+            timing = $"roads {roadsMs:0.0} ms, zones {zonesMs:0.0} ms, homes and candidates {buildingsMs:0.0} ms, input {total.Elapsed.TotalMilliseconds:0} ms";
             return input;
         }
 
@@ -606,4 +609,3 @@ namespace ElectionAtlas.Dev
         }
     }
 }
-#endif

@@ -565,19 +565,64 @@ namespace ElectionAtlas.Dev
                 "each is filled with its winner's color at its margin, or grey without a result");
         }
 
-        /// <summary>"Preview precinct map": a plan, triangles built and drawn on the map, and its binding written cleanly.</summary>
+        /// <summary>A real election's precinct returns through the map, archived replay and the city's save writer.</summary>
         private IEnumerator CheckPrecincts()
         {
-            m_ElectionUI.DevCloseReplay(); // precincts show only without a replay
+            m_ElectionUI.DevCloseReplay();
+            if (m_TestElection == null && (TestElection?.Precincts.Count ?? 0) == 0)
+            {
+                m_DataChanged = true;
+                m_Elections.RunElectionNow();
+                m_TestElection = m_Elections.Ledger.Archive.Latest;
+                yield return null;
+                m_ElectionUI.DevCloseReplay();
+            }
+            var election = TestElection;
+            if (election == null || !election.Districts.Any(d => d.IsSeat && d.Eligible > 0))
+            {
+                Skip("no election with voters in drawn districts");
+                yield break;
+            }
+
+            m_Elections.CollectPrecinctCounts(wait: true);
+            if (election.Precincts.Count == 0)
+            {
+                Fail("the election did not record precincts");
+                yield break;
+            }
+            foreach (var group in election.Precincts.GroupBy(p => p.District).Where(g => g.Any(p => p.Tally.HasWinner)))
+            {
+                var district = election.Districts[group.Key];
+                for (int p = 0; p < election.Parties.Length; p++)
+                    Expect(group.Sum(q => q.PartyVotes[p]) == district.PartyVotes[p], $"'{district.Name}' precincts do not sum to party {p + 1}'s district total");
+            }
+
             var map = World.GetOrCreateSystemManaged<ElectionMapSystem>();
-            string status = PreviewPrecincts();
+            m_ElectionUI.DevWatchLatest();
+            m_ElectionUI.DevMarkReplayLive();
+            m_ElectionUI.DevShowMap(true);
+            yield return null;
+            yield return null;
+            Expect(map.PrecinctPreview == null, "the precinct layer was offered before the live count finished");
+            m_ElectionUI.DevFinishReplay();
+            yield return null;
+            yield return null;
+            Expect(map.PrecinctPreview != null, "the precinct layer was missing from the posted result");
+
+            m_ElectionUI.DevCloseReplay();
+            m_ElectionUI.DevWatchLatest();
+            m_ElectionUI.DevShowMap(true);
+            yield return null;
+            yield return null;
             var preview = map.PrecinctPreview;
             if (preview == null)
             {
-                if (status.StartsWith("No voters", StringComparison.Ordinal)) Skip(status);
-                else Fail(status);
+                Fail("the archived replay did not offer its precinct layer");
                 yield break;
             }
+            m_ElectionUI.DevSetMapLayer("precincts");
+            Expect(m_ElectionUI.VisiblePrecincts == preview && !preview.IsReported(0, m_ElectionUI.MapReplay),
+                "the precinct layer or its unrevealed replay state was wrong");
             var wait = WaitFor(() =>
             {
                 var probe = map.DevProbe();
@@ -590,11 +635,21 @@ namespace ElectionAtlas.Dev
             Expect(!state.Disabled, "the map switched itself off (its error is in the log)");
             Expect(state.PrecinctsBuilt, $"the precinct layer wasn't built within {kWaitSeconds:0} s");
             Expect(expected > 0 && state.PrecinctTriangles == expected, $"{state.PrecinctTriangles:N0} precinct triangles uploaded for {expected:N0}");
+            m_ElectionUI.DevFinishReplay();
+            Expect(preview.IsReported(0, m_ElectionUI.MapReplay), "the precinct did not reveal at the end of the replay");
+            m_ElectionUI.DevSetMapLayer("districts");
+            Expect(m_ElectionUI.VisiblePrecincts == null, "switching back to Districts left the precincts visible");
+
+            var store = World.GetOrCreateSystemManaged<ElectionStoreSystem>();
+            var saved = SaveRoundTrip.Run(store, m_Elections);
+            if (saved.Ledger != null)
+                foreach (string difference in SaveRoundTrip.Differences(m_Elections.Ledger, m_Elections.CurrentParties(), saved))
+                    Fail($"precinct save round trip: {difference}");
             RefusedBindings("with the precinct layer showing");
-            m_ElectionUI.ShowPrecinctMap(null);
+            m_ElectionUI.DevCloseReplay();
             m_ElectionUI.DevShowMap(false);
             yield return null;
-            Note(status);
+            Note($"Election #{election.Number}: {preview.Precincts} precincts, {expected:N0} triangles, live reveal gate, replay, and save round trip");
         }
 
         /// <summary>Puts the city's election data back from the copy the save check took, so nothing the test added stays.</summary>

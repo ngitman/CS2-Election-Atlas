@@ -30,7 +30,7 @@ namespace ElectionAtlas.Model
         /// district table after the flag (each live district entity with its id at save time), so ids can be mapped
         /// to the renumbered entities on load. 4: adds the city's party lineup after the district table.
         /// </summary>
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 5;
 
         /// <summary>
         /// The city's own party lineup, or null for a city that has none yet (a new city, or a save from before

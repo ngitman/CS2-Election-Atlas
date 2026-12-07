@@ -1,21 +1,26 @@
+using System;
 using Colossal.UI.Binding;
+using ElectionAtlas.Model;
 
 namespace ElectionAtlas.Systems
 {
     /// <summary>
-    /// The map legend's Districts / Precincts switch. The switch appears only when there is a precinct map to show (for
-    /// now the Debug "Preview precinct map"); the binding has one fixed shape (ElectionAtlas.PrecinctMap).
+    /// The map legend's Districts / Precincts switch. A live election gets precincts once the count is final.
     /// </summary>
     public partial class ElectionsUISystem
     {
         private ElectionMapSystem m_Map;
         private RawValueBinding m_PrecinctMapBinding;
         private bool m_ShowPrecincts;
+        private ElectionSnapshot m_PrecinctElection;
+        private PrecinctMapPreview m_ElectionPrecinctMap;
+#if DEV_TOOLS
+        private PrecinctMapPreview m_DebugPrecinctMap;
+#endif
 
-        /// <summary>The precinct map on screen, or null when the map shows districts. The map's drawing, clicks and the info
-        /// panel all go by this one rule: while a replay is open (the legend shows it too), the map is the replay's
-        /// districts, blank until they report.</summary>
-        internal PrecinctMapPreview VisiblePrecincts => MapView && m_ShowPrecincts && m_Replay == null ? m_Map.PrecinctPreview : null;
+        internal PrecinctMapPreview VisiblePrecincts => MapView && m_ShowPrecincts && !LiveCountInProgress ? m_Map.PrecinctPreview : null;
+
+        private bool LiveCountInProgress => ReplayActive && (m_LiveElection != null || m_LiveElectionDay.HasValue);
 
         private void BindPrecinctMap()
         {
@@ -26,24 +31,60 @@ namespace ElectionAtlas.Systems
 
         private void SetMapLayer(string layer)
         {
-            m_ShowPrecincts = layer == "precincts" && m_Map.PrecinctPreview != null;
+            m_ShowPrecincts = layer == "precincts" && MapView && !LiveCountInProgress && m_Map.PrecinctPreview != null;
             m_PrecinctMapBinding.Update();
         }
 
+        private void RefreshPrecinctMap()
+        {
+            if (!MapView) return;
+            var election = m_Replay?.Night.Snapshot ?? ShownElection;
+            if (LiveCountInProgress || election?.Precincts.Count == 0) election = null;
+            if (election != null && election != m_PrecinctElection)
+            {
+                m_PrecinctElection = election;
+                try { m_ElectionPrecinctMap = PrecinctMapPreview.ForElection(election); }
+                catch (Exception e)
+                {
+                    m_ElectionPrecinctMap = null;
+                    Mod.Log.Error(e, $"Couldn't open the precinct map for election #{election.Number}");
+                }
+            }
+
+            var map = election != null ? m_ElectionPrecinctMap : null;
+#if DEV_TOOLS
+            if (m_Replay == null && m_DebugPrecinctMap != null) map = m_DebugPrecinctMap;
+#endif
+            if (map == m_Map.PrecinctPreview) return;
+            m_Map.SetPrecinctPreview(map);
+            m_ShowPrecincts = false;
+            m_PrecinctMapBinding.Update();
+        }
+
+#if DEV_TOOLS
         /// <summary>Hands the map a precinct map and opens the panel's map view on it; null takes it away.</summary>
         internal void ShowPrecinctMap(PrecinctMapPreview preview)
         {
-            m_Map.SetPrecinctPreview(preview);
-            m_ShowPrecincts = preview != null;
-            m_PrecinctMapBinding.Update();
-            if (preview == null) return;
-            if (!m_PanelOpen.value) OpenPanel();
-            m_MapView.Update(true);
+            m_DebugPrecinctMap = preview;
+            if (preview != null)
+            {
+                if (!m_PanelOpen.value) OpenPanel();
+                m_MapView.Update(true);
+            }
+            RefreshPrecinctMap();
+            SetMapLayer(preview != null ? "precincts" : "districts");
         }
+#endif
 
         /// <summary>Leaving a city takes its precinct map with it (the map system drops the preview itself).</summary>
         private void ResetPrecinctMap()
         {
+            m_PrecinctElection = null;
+            m_ElectionPrecinctMap = null;
+#if DEV_TOOLS
+            m_DebugPrecinctMap = null;
+#endif
+            m_Map.SetPrecinctPreview(null);
             m_ShowPrecincts = false;
             m_PrecinctMapBinding.Update();
         }

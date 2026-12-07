@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using Colossal;
 using Colossal.IO.AssetDatabase;
 using Colossal.Serialization.Entities;
@@ -124,6 +125,7 @@ namespace ElectionAtlas.Systems
             m_Simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             m_TimeDataQuery = GetEntityQuery(Unity.Entities.ComponentType.ReadOnly<TimeData>());
             m_Reader = new VoterReader(this);
+            m_PrecinctInput = new PrecinctInputReader(this);
             m_DistrictQuery = EntityManager.CreateEntityQuery(new Unity.Entities.EntityQueryDesc
             {
                 All = new[] { Unity.Entities.ComponentType.ReadOnly<District>() },
@@ -152,6 +154,7 @@ namespace ElectionAtlas.Systems
         /// <summary>Called by ElectionStoreSystem when the game saves.</summary>
         public ElectionLedger LedgerForSave()
         {
+            CollectPrecinctCounts(wait: true);
             Ledger.State = m_CityHall.State;
             return Ledger;
         }
@@ -166,6 +169,8 @@ namespace ElectionAtlas.Systems
             Ledger = new ElectionLedger();
             m_Reader.Cancel();
             ClearCensus();
+            m_PreparedDistrictGeometry = null;
+            m_PrecinctCounts.Clear();
             m_Profiles.Clear();
             m_PendingPoll = m_PendingElection = false;
             DevMonthOffset = 0;
@@ -286,9 +291,10 @@ namespace ElectionAtlas.Systems
                 // Every slice was scheduled at least one update ago, so this doesn't wait.
                 var table = m_Reader.Finish(out var districts, out var names);
                 UpdateProfiles(table, districts);
+                var precincts = PreparePrecincts(table, districts);
                 if (m_PendingPoll || m_PendingElection)
                 {
-                    Process(table, districts, names, m_PendingMonth, m_PendingPoll, m_PendingElection, ReadNote("on the spot"), scheduled: true);
+                    Process(table, districts, names, m_PendingMonth, m_PendingPoll, m_PendingElection, ReadNote("on the spot"), scheduled: true, precincts);
                     m_PendingPoll = m_PendingElection = false;
                 }
                 else
@@ -297,6 +303,8 @@ namespace ElectionAtlas.Systems
                     m_CensusDistricts = districts;
                     m_CensusNames = names;
                     m_CensusMonth = m_ReadMonth;
+                    m_CensusPrecincts = precincts;
+                    m_CensusDistrictGeometry = precincts != null ? m_PreparedDistrictGeometry : null;
                 }
                 return;
             }
@@ -337,7 +345,7 @@ namespace ElectionAtlas.Systems
 
         private void BeginRead(int month)
         {
-            m_Reader.Begin();
+            m_Reader.Begin(RecordPrecinctHomes(month));
             m_ReadMonth = month;
             m_ReadSlices = 0;
             m_ReadHouseholds = m_Reader.HouseholdCount;
@@ -350,8 +358,11 @@ namespace ElectionAtlas.Systems
         {
             if (m_Census == null || m_CensusMonth != month - 1)
                 return false;
+            if (election && (m_CensusDistricts.Length > 1 || !m_DistrictQuery.IsEmptyIgnoreFilter) &&
+                (m_CensusPrecincts == null || m_CensusDistrictGeometry != DistrictGeometryVersion()))
+                return false;
 
-            Process(m_Census, m_CensusDistricts, m_CensusNames, month, poll, election, ReadNote("census from last month"), scheduled);
+            Process(m_Census, m_CensusDistricts, m_CensusNames, month, poll, election, ReadNote("census from last month"), scheduled, m_CensusPrecincts);
             ClearCensus();
             return true;
         }
@@ -371,6 +382,8 @@ namespace ElectionAtlas.Systems
             m_CensusDistricts = null;
             m_CensusNames = null;
             m_CensusMonth = int.MinValue;
+            m_CensusPrecincts = null;
+            m_CensusDistrictGeometry = null;
         }
 
         /// <summary>How far through the current in-game month we are, 0 to 1.</summary>
@@ -399,7 +412,7 @@ namespace ElectionAtlas.Systems
 
         /// <summary>Runs the poll and/or election on a finished read and records them.</summary>
         private void Process(GroupTable table, DistrictInfo[] districts, string[] names, int month, bool poll, bool election,
-            string readNote, bool scheduled)
+            string readNote, bool scheduled, Task<PreparedPrecincts> precincts)
         {
             if (table.TotalVoters == 0)
             {
@@ -415,11 +428,12 @@ namespace ElectionAtlas.Systems
             {
                 var condition = CurrentCondition();
                 int number = Ledger.Archive.NextNumber;
-                var result = RunElectionModel(table, parties, districts, number, condition, false, out _);
+                var result = RunElectionModel(table, parties, districts, number, condition, precincts != null, out var withRates);
                 var snapshot = ElectionSnapshot.Capture(result, parties, districts, number,
                     ElectionSchedule.YearOf(month), ElectionSchedule.MonthOf(month), cfg.Map);
 
                 Ledger.RecordElection(snapshot, month, Cadence);
+                QueuePrecinctCount(precincts, withRates, snapshot, cfg.Map);
                 m_CityHall.ApplyFoundingElection();
                 m_LastGateState = m_CityHall.State;
                 PendingResultNotice = scheduled ? ResultNotice.Scheduled : ResultNotice.Immediate;
@@ -500,9 +514,10 @@ namespace ElectionAtlas.Systems
         private void ReadAndProcessNow(int month, bool poll, bool election)
         {
             var sw = Stopwatch.StartNew();
-            var table = m_Reader.ReadAll(out var districts, out var names);
+            var table = m_Reader.ReadAll(out var districts, out var names, recordHomes: election && !m_DistrictQuery.IsEmptyIgnoreFilter);
             UpdateProfiles(table, districts);
-            Process(table, districts, names, month, poll, election, $"full read {sw.Elapsed.TotalMilliseconds:0.0} ms", scheduled: false);
+            var precincts = PreparePrecincts(table, districts);
+            Process(table, districts, names, month, poll, election, $"full read {sw.Elapsed.TotalMilliseconds:0.0} ms", scheduled: false, precincts);
         }
 
         /// <summary>Reads the whole city now and holds an election (plus a poll). Works while paused.</summary>
