@@ -294,7 +294,7 @@ namespace ElectionAtlas.Systems
             return l;
         }
 
-        /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
+        /// <summary>v5: each election's precincts (district index, number, eligible, map color, party votes, outline rings).</summary>
         private static void WritePrecincts<TWriter>(TWriter writer, ElectionSnapshot election) where TWriter : IWriter
         {
             writer.Write(election.Precincts.Count);
@@ -342,9 +342,17 @@ namespace ElectionAtlas.Systems
                 }
                 precincts[q] = new PrecinctSnapshot(district, number, rings, eligible, votes, unchecked((uint)color));
             }
-            election.RecordPrecincts(precincts);
+
+            // Every byte of the block has been read, so a precinct that doesn't fit its election can be dropped on its
+            // own: the election keeps its district results and the rest of the history still loads.
+            try { election.RecordPrecincts(precincts); }
+            catch (ArgumentException e)
+            {
+                Mod.Log.Warn($"Election #{election.Number}'s precincts in this save don't match its districts ({e.Message}); it shows districts only");
+            }
         }
 
+        /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
         private static Party[] ReadLineup<TReader>(TReader reader) where TReader : IReader
         {
             string text = ReadString(reader);

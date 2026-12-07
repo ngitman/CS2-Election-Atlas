@@ -569,6 +569,11 @@ namespace ElectionAtlas.Dev
         private IEnumerator CheckPrecincts()
         {
             m_ElectionUI.DevCloseReplay();
+            if (!(Mod.Settings?.PrecinctMaps ?? true))
+            {
+                Skip("Precinct maps is off in Options");
+                yield break;
+            }
             if (m_TestElection == null && (TestElection?.Precincts.Count ?? 0) == 0)
             {
                 m_DataChanged = true;
@@ -584,7 +589,7 @@ namespace ElectionAtlas.Dev
                 yield break;
             }
 
-            m_Elections.CollectPrecinctCounts(wait: true);
+            m_Elections.CollectPrecinctCounts(waitMs: 60000);
             if (election.Precincts.Count == 0)
             {
                 Fail("the election did not record precincts");

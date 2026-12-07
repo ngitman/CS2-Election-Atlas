@@ -45,6 +45,10 @@ namespace ElectionAtlas
         [SettingsUISection(kSection, kScheduleGroup)]
         public bool ElectionNotifications { get; set; }
 
+        /// <summary>Whether new elections record precinct shapes and returns (map legend: Districts / Precincts). Defaults to on.</summary>
+        [SettingsUISection(kSection, kScheduleGroup)]
+        public bool PrecinctMaps { get; set; }
+
         [SettingsUISection(kSection, kRulesGroup)]
         public GoverningRule GoverningRule { get; set; }
 
@@ -108,6 +112,7 @@ namespace ElectionAtlas
             ResultReveal = ResultReveal.ElectionDay;
             ElectionDayPace = ElectionDayPace.CityClock;
             ElectionNotifications = true;
+            PrecinctMaps = true;
             GoverningRule = GoverningRule.PopularVote;
             TurnoutPreset = TurnoutPreset.UsGeneral;
             PlaceEffects = PlaceEffects.On;

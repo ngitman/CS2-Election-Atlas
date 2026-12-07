@@ -10,7 +10,7 @@ Once your city has a City Hall, it holds elections on a schedule you choose, and
 - A button next to Chirper shows the live count during Election Day, with notices when the polls close and when the results are in
 - Replay past elections from History or open the final result directly
 - A district results map colored by winner and shaded by margin
-- Switch between districts and precincts on posted results and archived replays of elections held with this version
+- Switch between districts and precincts on posted results and archived replays (elections held with 1.0.1 or later; can be switched off in Options)
 - Votes, shares, turnout, and approval for your city's districts
 - A party editor for names, colors, and political positions, with a separate lineup for each city
 - Where voters live: dense, suburban and remote neighbourhoods lean differently (on by default, can be switched off in Options)
@@ -23,8 +23,8 @@ Election history, precinct returns, and each city's parties are saved with the c
 	</LongDescription>
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="1.0.1" />
+	<ModVersion Value="1.0.2" />
 	<GameVersion Value="1.7.*" />
-	<ChangeLog Value="Switch between districts and precincts after election results are posted. In archived replays, precincts reveal with their parent districts. New elections keep their precinct boundaries and returns with the city save. Built for game version 1.7." />
+	<ChangeLog Value="Precinct fixes. A save with a damaged precinct record now keeps its election history (only that election loses its precincts). Saving no longer waits more than a few seconds for precincts still being counted. Precincts are planned only for the census an election uses, not after every district edit. New option: Precinct maps, on by default; turn it off to skip precinct work for new elections. Built for game version 1.7." />
 	<ExternalLink Type="github" Url="https://github.com/ngitman/CS2-Election-Atlas" />
 </Publish>

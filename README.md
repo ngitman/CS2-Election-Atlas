@@ -2,7 +2,7 @@
 
 A Cities: Skylines II mod that holds city elections. Once your city has a City Hall, every district votes on a schedule you set. Turnout and vote choice come from the residents who live there. Results are shown as exact numbers and on a map of your city.
 
-Version 1.0.1 for game version 1.7, published on Paradox Mods.
+Version 1.0.2 for game version 1.7, published on Paradox Mods.
 
 ## What it does
 
@@ -68,6 +68,7 @@ In **Options → Election Atlas**:
 | Election results | Watch Election Day · Show final results |
 | Election Day pace | City clock · Faster (a few seconds per hour, whatever the city's speed) |
 | Election notifications | On · Off. The live button and its notices. With Show final results, only the results notice appears. |
+| Precinct maps | On · Off. Off skips precinct boundaries and results for new elections; ones already recorded stay. |
 | **Rules** | |
 | Who governs | Popular vote · Most districts (a tie goes to the popular vote) |
 | Turnout preset | US general (~65%) · US municipal (~25%) · UK general (~67%) · Nordic (~80%) |
@@ -96,7 +97,7 @@ Each district's result comes from its residents' age, education, wealth and job,
 Cities: Skylines II is single-player. The mod is in English only for now.
 
 **What are precincts?**
-Precincts are smaller voting areas within a drawn district. In the map legend, choose **Precincts** and click a precinct to see its votes, turnout and margin. Elections held with 1.0.1 or later save their precinct shapes and results. District edits are picked up during the census for future elections.
+Precincts are smaller voting areas within a drawn district. In the map legend, choose **Precincts** and click a precinct to see its votes, turnout and margin. Elections held with 1.0.1 or later save their precinct shapes and results. Precincts are drawn on the districts and roads as they stand just before each election. To skip precincts, turn off **Precinct maps** in Options.
 
 ## Known issues and reporting bugs
 

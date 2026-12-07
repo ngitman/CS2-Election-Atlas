@@ -154,7 +154,7 @@ namespace ElectionAtlas.Systems
         /// <summary>Called by ElectionStoreSystem when the game saves.</summary>
         public ElectionLedger LedgerForSave()
         {
-            CollectPrecinctCounts(wait: true);
+            CollectPrecinctCounts(kSaveWaitMs);
             Ledger.State = m_CityHall.State;
             return Ledger;
         }
@@ -358,7 +358,8 @@ namespace ElectionAtlas.Systems
         {
             if (m_Census == null || m_CensusMonth != month - 1)
                 return false;
-            if (election && (m_CensusDistricts.Length > 1 || !m_DistrictQuery.IsEmptyIgnoreFilter) &&
+            // An election needs the census's precinct plan, made on today's districts. Without one, read again.
+            if (election && PrecinctsEnabled && (m_CensusDistricts.Length > 1 || !m_DistrictQuery.IsEmptyIgnoreFilter) &&
                 (m_CensusPrecincts == null || m_CensusDistrictGeometry != DistrictGeometryVersion()))
                 return false;
 
@@ -414,6 +415,7 @@ namespace ElectionAtlas.Systems
         private void Process(GroupTable table, DistrictInfo[] districts, string[] names, int month, bool poll, bool election,
             string readNote, bool scheduled, Task<PreparedPrecincts> precincts)
         {
+            if (!PrecinctsEnabled) precincts = null; // switched off after the census was taken
             if (table.TotalVoters == 0)
             {
                 Mod.DevLog($"{ElectionSchedule.Format(month)}: no voting-age residents yet; poll and election skipped");
@@ -514,7 +516,7 @@ namespace ElectionAtlas.Systems
         private void ReadAndProcessNow(int month, bool poll, bool election)
         {
             var sw = Stopwatch.StartNew();
-            var table = m_Reader.ReadAll(out var districts, out var names, recordHomes: election && !m_DistrictQuery.IsEmptyIgnoreFilter);
+            var table = m_Reader.ReadAll(out var districts, out var names, recordHomes: election && PrecinctsEnabled && !m_DistrictQuery.IsEmptyIgnoreFilter);
             UpdateProfiles(table, districts);
             var precincts = PreparePrecincts(table, districts);
             Process(table, districts, names, month, poll, election, $"full read {sw.Elapsed.TotalMilliseconds:0.0} ms", scheduled: false, precincts);
