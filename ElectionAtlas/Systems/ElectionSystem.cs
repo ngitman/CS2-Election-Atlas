@@ -38,7 +38,7 @@ namespace ElectionAtlas.Systems
 
         private const int kIdleInterval = 512;
         private const int kReadInterval = 16;
-        private const int kSliceHouseholds = 1024;  // about 0.2 ms of worker time per slice
+        private const int kSliceHouseholds = 1024;  // about 0.8 ms of worker time per slice on New Roxbury
         private const float kCensusStart = 0.75f;  // census starts once the month is this far along
 
         private CityHallSystem m_CityHall;
@@ -283,7 +283,7 @@ namespace ElectionAtlas.Systems
                     return;
                 }
 
-                // Every slice was scheduled at least one update ago, so this doesn't wait.
+                // Every slice and the aggregate were scheduled at least one update ago, so this doesn't wait.
                 var table = m_Reader.Finish(out var districts, out var names);
                 UpdateProfiles(table, districts);
                 if (m_PendingPoll || m_PendingElection)
