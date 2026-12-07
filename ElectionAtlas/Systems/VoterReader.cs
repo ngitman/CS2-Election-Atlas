@@ -51,7 +51,9 @@ namespace ElectionAtlas.Systems
             public int Households;
             public int Children, Teens, Adults, Elderly; // residents of the households read
             public int Tourists, Commuters;              // skipped: not residents
-            public int[] WealthSorted = Array.Empty<int>(); // household wealth, ascending
+#if DEV_TOOLS
+            public int[] WealthSorted = Array.Empty<int>(); // household wealth, ascending (the spike logger's calibration)
+#endif
         }
 
         /// <summary>A household's home: its district, its regional grid cell (-1 without a position) and how densely it's built.</summary>
@@ -308,22 +310,26 @@ namespace ElectionAtlas.Systems
             [ReadOnly] public NativeList<Home> Homes;
             [ReadOnly] public NativeList<Member> Voters;
             [ReadOnly] public NativeArray<float> LogRegional;
-            public NativeArray<int> SortedWealth;
+            public NativeList<int> SortedWealth;
             public NativeArray<GroupSums> Slots;
             public NativeArray<bool> RanInBurst;
 
             // Each voter's group key.
             public bool RecordKeys;
-            public NativeArray<int> VoterKey;
+            public NativeList<int> VoterKey;
 
             public void Execute()
             {
                 RanInBurst[0] = true;
                 MarkManaged(ref RanInBurst);
 
-                for (int i = 0; i < Wealth.Length; i++) SortedWealth[i] = Wealth[i];
-                SortedWealth.Sort();
-                int q1 = Percentile(SortedWealth, 0.25), q2 = Percentile(SortedWealth, 0.50), q3 = Percentile(SortedWealth, 0.75);
+                // Sized here: how many households the slices kept is known only once they've run.
+                SortedWealth.ResizeUninitialized(Wealth.Length);
+                var sorted = SortedWealth.AsArray();
+                for (int i = 0; i < Wealth.Length; i++) sorted[i] = Wealth[i];
+                sorted.Sort();
+                int q1 = Percentile(sorted, 0.25), q2 = Percentile(sorted, 0.50), q3 = Percentile(sorted, 0.75);
+                if (RecordKeys) VoterKey.ResizeUninitialized(Voters.Length);
 
                 for (int i = 0; i < Voters.Length; i++)
                 {
@@ -365,6 +371,13 @@ namespace ElectionAtlas.Systems
         private NativeArray<int> m_Stats;
         private NativeParallelHashMap<Entity, int> m_DistrictIndex;
         private NativeArray<int> m_RegionResidents;
+        private NativeArray<int> m_RegionRows, m_Regional; // the blur's passes, sized with m_RegionResidents
+        private NativeArray<float> m_LogRegional;
+        private NativeList<int> m_SortedWealth;
+        private NativeArray<GroupSums> m_Slots;            // per read: districts x slots
+        private NativeArray<bool> m_RanInBurst;
+        private NativeList<int> m_VoterKey;
+        private bool m_AggregateScheduled;
         private float2 m_GridOrigin;
         private int m_GridWidth, m_GridHeight;
         private NativeArray<int> m_LandHouseholds;
@@ -418,12 +431,15 @@ namespace ElectionAtlas.Systems
             m_HomeBuilding = new NativeList<Entity>(0, Allocator.Persistent);
             m_Stats = new NativeArray<int>(kStatCount, Allocator.Persistent);
             m_DistrictIndex = new NativeParallelHashMap<Entity, int>(64, Allocator.Persistent);
+            m_SortedWealth = new NativeList<int>(1024, Allocator.Persistent);
+            m_RanInBurst = new NativeArray<bool>(1, Allocator.Persistent);
+            m_VoterKey = new NativeList<int>(0, Allocator.Persistent);
         }
 
         public bool InProgress { get; private set; }
 
-        /// <summary>True once every slice of the current read has been scheduled (it may still be running).</summary>
-        public bool AllScheduled => !InProgress || m_Next >= m_Snapshot.Length;
+        /// <summary>True once every slice of the current read and its aggregate step have been scheduled (they may still be running).</summary>
+        public bool AllScheduled => !InProgress || m_AggregateScheduled;
 
         public int HouseholdCount => m_Snapshot.IsCreated ? m_Snapshot.Length : 0;
 
@@ -473,6 +489,7 @@ namespace ElectionAtlas.Systems
             RecordHomes = recordHomes;
             m_Snapshot = m_HouseholdQuery.ToEntityArray(Allocator.Persistent);
             m_Next = 0;
+            m_AggregateScheduled = false;
             m_Wealth.Clear();
             m_Homes.Clear();
             m_Voters.Clear();
@@ -507,65 +524,76 @@ namespace ElectionAtlas.Systems
             m_LandJobs = new NativeArray<int>(m_Districts.Length * 3, Allocator.Persistent);
             m_LandFields = new NativeArray<float>(m_Districts.Length, Allocator.Persistent);
             m_Fields = m_FieldQuery.ToEntityArray(Allocator.Persistent);
+            m_Slots = new NativeArray<GroupSums>(m_Districts.Length * GroupKey.SlotsPerDistrict, Allocator.Persistent);
 
             InProgress = true;
         }
 
         /// <summary>
-        /// Schedules the next slice of up to <paramref name="maxHouseholds"/> households after <paramref name="dependency"/>
-        /// (the owning system's Dependency) and returns the handle to assign back to it. Slices run in order.
+        /// Schedules the next step of the read after <paramref name="dependency"/> (the owning system's Dependency) and
+        /// returns the handle to assign back to it: a slice of up to <paramref name="maxHouseholds"/> households, or, once
+        /// every slice is scheduled, the aggregate (regional blur, wealth bands, voter-group sums). Steps run in order.
+        /// The aggregate reads only the reader's own containers, so the system's Dependency doesn't wait for it.
         /// </summary>
         public JobHandle ScheduleStep(int maxHouseholds, JobHandle dependency)
         {
-            if (!InProgress || m_Next >= m_Snapshot.Length) return dependency;
+            if (!InProgress || m_AggregateScheduled) return dependency;
+            if (m_Next >= m_Snapshot.Length)
+            {
+                m_Pending = ScheduleAggregate(m_Pending);
+                return dependency;
+            }
             var after = JobHandle.CombineDependencies(dependency, m_Pending);
             if (m_Next == 0) after = FieldsJob().Schedule(after); // the fields, once, ahead of the first slice
             m_Pending = SliceJob(maxHouseholds).Schedule(after);
             return m_Pending;
         }
 
-        /// <summary>Completes the read (waiting for any running slice) and turns it into a table, with district profiles.</summary>
+        /// <summary>The regional blur and the aggregate, on a worker thread after the slices.</summary>
+        private JobHandle ScheduleAggregate(JobHandle slices)
+        {
+            m_AggregateScheduled = true;
+            var blurred = new RegionBlurJob
+            {
+                Width = m_GridWidth,
+                Height = m_GridHeight,
+                Radius = kRegionRadiusCells,
+                Residents = m_RegionResidents,
+                Rows = m_RegionRows,
+                Regional = m_Regional,
+                LogRegional = m_LogRegional,
+            }.Schedule(slices);
+
+            return new AggregateJob
+            {
+                Wealth = m_Wealth,
+                Homes = m_Homes,
+                Voters = m_Voters,
+                LogRegional = m_LogRegional,
+                SortedWealth = m_SortedWealth,
+                Slots = m_Slots,
+                RanInBurst = m_RanInBurst,
+                RecordKeys = RecordHomes,
+                VoterKey = m_VoterKey,
+            }.Schedule(blurred);
+        }
+
+        /// <summary>
+        /// Completes the read (the scheduled census has had a whole update for its aggregate; a read on the spot runs it
+        /// now) and turns it into a table, with district profiles.
+        /// </summary>
         public GroupTable Finish(out DistrictInfo[] districts, out string[] districtNames)
         {
+            if (!m_AggregateScheduled) m_Pending = ScheduleAggregate(m_Pending);
             m_Pending.Complete();
+            m_Pending = default;
             InProgress = false;
             districts = m_Districts;
             districtNames = m_DistrictNames;
 
-            var slots = new NativeArray<GroupSums>(districts.Length * GroupKey.SlotsPerDistrict, Allocator.TempJob);
-            var sorted = new NativeArray<int>(m_Wealth.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-            var rows = new NativeArray<int>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-            var regional = new NativeArray<int>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-            var logRegional = new NativeArray<float>(m_RegionResidents.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-            var ranInBurst = new NativeArray<bool>(1, Allocator.TempJob);
-            bool record = RecordHomes && m_HomeBuilding.Length == m_Wealth.Length;
-            var voterKey = new NativeArray<int>(record ? Math.Max(1, m_Voters.Length) : 1, Allocator.TempJob);
+            bool record = RecordHomes && m_HomeBuilding.Length == m_Wealth.Length && m_VoterKey.Length == m_Voters.Length;
             try
             {
-                new RegionBlurJob
-                {
-                    Width = m_GridWidth,
-                    Height = m_GridHeight,
-                    Radius = kRegionRadiusCells,
-                    Residents = m_RegionResidents,
-                    Rows = rows,
-                    Regional = regional,
-                    LogRegional = logRegional,
-                }.Run();
-
-                new AggregateJob
-                {
-                    Wealth = m_Wealth,
-                    Homes = m_Homes,
-                    Voters = m_Voters,
-                    LogRegional = logRegional,
-                    SortedWealth = sorted,
-                    Slots = slots,
-                    RanInBurst = ranInBurst,
-                    RecordKeys = record,
-                    VoterKey = voterKey,
-                }.Run();
-
                 if (record)
                 {
                     var homes = new HomeRecords
@@ -581,13 +609,13 @@ namespace ElectionAtlas.Systems
                     {
                         var member = m_Voters[i];
                         homes.VoterHousehold[i] = member.Household;
-                        homes.VoterKey[i] = voterKey[i];
+                        homes.VoterKey[i] = m_VoterKey[i];
                         homes.VoterHappiness[i] = member.Happiness;
                     }
                     Homes = homes;
                 }
 
-                LastReadUsedBurst = ranInBurst[0];
+                LastReadUsedBurst = m_RanInBurst[0];
                 Stats.Households = m_Wealth.Length;
                 Stats.Children = m_Stats[kChildren];
                 Stats.Teens = m_Stats[kTeens];
@@ -595,9 +623,11 @@ namespace ElectionAtlas.Systems
                 Stats.Elderly = m_Stats[kElderly];
                 Stats.Tourists = m_Stats[kTourists];
                 Stats.Commuters = m_Stats[kCommuters];
-                Stats.WealthSorted = sorted.ToArray();
+#if DEV_TOOLS
+                Stats.WealthSorted = m_SortedWealth.AsArray().ToArray();
+#endif
 
-                var table = GroupTable.FromSlots(districts.Length, slots.ToArray());
+                var table = GroupTable.FromSlots(districts.Length, m_Slots.ToArray());
                 var places = CityTraits.ByDistrict(table.Groups, districts.Length);
                 var land = new DistrictLandUse[districts.Length];
                 var profiles = new DistrictProfile[districts.Length];
@@ -622,13 +652,6 @@ namespace ElectionAtlas.Systems
             }
             finally
             {
-                slots.Dispose();
-                sorted.Dispose();
-                rows.Dispose();
-                regional.Dispose();
-                logRegional.Dispose();
-                ranInBurst.Dispose();
-                voterKey.Dispose();
                 DisposeSnapshot();
                 DisposeLand();
             }
@@ -665,6 +688,7 @@ namespace ElectionAtlas.Systems
             m_Pending.Complete();
             m_Pending = default;
             InProgress = false;
+            m_AggregateScheduled = false;
             DisposeSnapshot();
             DisposeLand();
         }
@@ -678,7 +702,10 @@ namespace ElectionAtlas.Systems
             m_HomeBuilding.Dispose();
             m_Stats.Dispose();
             m_DistrictIndex.Dispose();
-            if (m_RegionResidents.IsCreated) m_RegionResidents.Dispose();
+            m_SortedWealth.Dispose();
+            m_RanInBurst.Dispose();
+            m_VoterKey.Dispose();
+            DisposeRegionGrid();
         }
 
         public string DistrictName(Entity district)
@@ -757,9 +784,23 @@ namespace ElectionAtlas.Systems
             m_GridWidth = GridSide(area.x);
             m_GridHeight = GridSide(area.y);
             int cells = m_GridWidth * m_GridHeight;
-            if (m_RegionResidents.IsCreated && m_RegionResidents.Length != cells) m_RegionResidents.Dispose();
-            if (!m_RegionResidents.IsCreated) m_RegionResidents = new NativeArray<int>(cells, Allocator.Persistent);
+            if (m_RegionResidents.IsCreated && m_RegionResidents.Length != cells) DisposeRegionGrid();
+            if (!m_RegionResidents.IsCreated)
+            {
+                m_RegionResidents = new NativeArray<int>(cells, Allocator.Persistent);
+                m_RegionRows = new NativeArray<int>(cells, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                m_Regional = new NativeArray<int>(cells, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                m_LogRegional = new NativeArray<float>(cells, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            }
             else for (int i = 0; i < cells; i++) m_RegionResidents[i] = 0;
+        }
+
+        private void DisposeRegionGrid()
+        {
+            if (m_RegionResidents.IsCreated) m_RegionResidents.Dispose();
+            if (m_RegionRows.IsCreated) m_RegionRows.Dispose();
+            if (m_Regional.IsCreated) m_Regional.Dispose();
+            if (m_LogRegional.IsCreated) m_LogRegional.Dispose();
         }
 
         private static int GridSide(float meters) =>
@@ -777,6 +818,7 @@ namespace ElectionAtlas.Systems
             if (m_LandJobs.IsCreated) m_LandJobs.Dispose();
             if (m_LandFields.IsCreated) m_LandFields.Dispose();
             if (m_Fields.IsCreated) m_Fields.Dispose();
+            if (m_Slots.IsCreated) m_Slots.Dispose();
         }
     }
 }

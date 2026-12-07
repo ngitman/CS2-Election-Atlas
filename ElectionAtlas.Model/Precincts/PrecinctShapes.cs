@@ -82,6 +82,7 @@ namespace ElectionAtlas.Model.Precincts
                 if (q >= 0) (homesOf[plan.Precincts[q].District] ?? (homesOf[plan.Precincts[q].District] = new List<int>())).Add(h);
             }
             var snap = new RoadSnap(graph, cellCm * 5 / 4);
+            var scratch = new GridScratch(); // one set of grid arrays for every district, sized to the largest
 
             for (int d = 0; d < input.Districts.Length; d++)
             {
@@ -96,7 +97,7 @@ namespace ElectionAtlas.Model.Precincts
                 if (BlockGraph.RingArea2(outline) < 0) outline = Reverse(outline);
                 if (BlockGraph.RingArea2(outline) == 0) continue;
 
-                var grid = new Grid(outline, cellCm);
+                var grid = new Grid(outline, cellCm, scratch);
                 // Each block with street fronts in this district, smallest first (a block can lie inside another).
                 var boxes = new Dictionary<int, int>(); // face -> its one precinct, or kShared
                 if (frontsOf[d] != null)
@@ -236,12 +237,43 @@ namespace ElectionAtlas.Model.Precincts
             return r;
         }
 
+        /// <summary>
+        /// The arrays a district's grid works in, kept across the districts of one build so a city allocates them once at
+        /// its largest district's size instead of once per district and pass. Each array can be longer than a grid's
+        /// cells: a grid reads only its first <see cref="Grid.Cells"/> entries.
+        /// </summary>
+        private sealed class GridScratch
+        {
+            public int[] Owner, Box, Distance, Piece;
+            public bool[] Seed, Home, Fixed, Moved, Listed, Visited;
+            public byte[] Roads;
+            public readonly List<int>[] Buckets = NewBuckets();
+
+            /// <summary>The array in <paramref name="slot"/>, grown to at least <paramref name="length"/>; its first
+            /// <paramref name="length"/> entries cleared when <paramref name="clear"/>.</summary>
+            public static T[] Take<T>(ref T[] slot, int length, bool clear)
+            {
+                if (slot == null || slot.Length < length) slot = new T[length];
+                else if (clear) Array.Clear(slot, 0, length);
+                return slot;
+            }
+
+            private static List<int>[] NewBuckets()
+            {
+                var buckets = new List<int>[14 + kBarrierCost + 1];
+                for (int b = 0; b < buckets.Length; b++) buckets[b] = new List<int>();
+                return buckets;
+            }
+        }
+
         /// <summary>One district on a square grid; cell (x, y) covers [X + x*Step, +Step) by [Z + y*Step, +Step).</summary>
         private sealed class Grid
         {
             private readonly int[] m_Outline;
+            private readonly GridScratch m_Scratch;
             public readonly long X, Z;
             public readonly int Step, Width, Height;
+            public readonly int Cells; // Width * Height; the arrays below may be longer (GridScratch)
             public readonly int[] Owner;
             private readonly int[] m_Box;           // per cell: the block (face) it lies in, or kOpen
             private readonly bool[] m_Seed, m_Home, m_Fixed; // fixed: a home or a whole block, which smoothing leaves alone
@@ -249,9 +281,10 @@ namespace ElectionAtlas.Model.Precincts
             private readonly HashSet<int> m_Seeded = new HashSet<int>();
             public int InsideCells, SeedCount, Grown, Isolated, Smoothed, Joined;
 
-            public Grid(int[] outline, int cellCm)
+            public Grid(int[] outline, int cellCm, GridScratch scratch)
             {
                 m_Outline = outline;
+                m_Scratch = scratch;
                 int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
                 for (int i = 0; i < outline.Length; i += 2)
                 {
@@ -263,14 +296,15 @@ namespace ElectionAtlas.Model.Precincts
                 Z = minZ - Step;
                 Width = (int)(((long)maxX - X) / Step) + 2;
                 Height = (int)(((long)maxZ - Z) / Step) + 2;
-                Owner = new int[Width * Height];
-                m_Seed = new bool[Owner.Length];
-                m_Home = new bool[Owner.Length];
-                m_Fixed = new bool[Owner.Length];
-                m_Box = new int[Owner.Length];
-                for (int i = 0; i < Owner.Length; i++) { Owner[i] = kOutside; m_Box[i] = kOpen; }
+                Cells = Width * Height;
+                Owner = GridScratch.Take(ref scratch.Owner, Cells, false);
+                m_Seed = GridScratch.Take(ref scratch.Seed, Cells, true);
+                m_Home = GridScratch.Take(ref scratch.Home, Cells, true);
+                m_Fixed = GridScratch.Take(ref scratch.Fixed, Cells, true);
+                m_Box = GridScratch.Take(ref scratch.Box, Cells, false);
+                for (int i = 0; i < Cells; i++) { Owner[i] = kOutside; m_Box[i] = kOpen; }
                 foreach (int c in Inside(new[] { outline })) Owner[c] = kUnclaimed;
-                for (int i = 0; i < Owner.Length; i++) if (Owner[i] != kOutside) InsideCells++;
+                for (int i = 0; i < Cells; i++) if (Owner[i] != kOutside) InsideCells++;
             }
 
             public bool HasSeed(int precinct) => m_Seeded.Contains(precinct);
@@ -377,7 +411,7 @@ namespace ElectionAtlas.Model.Precincts
             /// reaches (land whose streets are all in another district) goes to the nearest precinct.</summary>
             public void Grow(BlockGraph graph)
             {
-                var roads = new byte[Owner.Length];
+                var roads = GridScratch.Take(ref m_Scratch.Roads, Cells, true);
                 for (int s = 0; s < graph.SubEdgeCount; s++)
                 {
                     byte cost = graph.SubClass[s] == RoadClass.Highway || graph.SubClass[s] == RoadClass.Rail ? (byte)kBarrierCost : (byte)kRoadCost;
@@ -388,7 +422,7 @@ namespace ElectionAtlas.Model.Precincts
                 Spread(roads, true);
                 Spread(roads, false);
                 // Cells no claimed cell can reach (grid slivers of a thin district) are left to the outline.
-                for (int i = 0; i < Owner.Length; i++)
+                for (int i = 0; i < Cells; i++)
                     if (Owner[i] == kUnclaimed) { Owner[i] = kOutside; Isolated++; }
             }
 
@@ -397,10 +431,10 @@ namespace ElectionAtlas.Model.Precincts
             /// the cells; a cell's owner is final before its own bucket is read, whatever the order inside a bucket.</summary>
             private void Spread(byte[] roads, bool insideBoxes)
             {
-                var distance = new int[Owner.Length];
-                var buckets = new List<int>[14 + kBarrierCost + 1];
-                for (int b = 0; b < buckets.Length; b++) buckets[b] = new List<int>();
-                for (int i = 0; i < Owner.Length; i++)
+                var distance = GridScratch.Take(ref m_Scratch.Distance, Cells, false);
+                var buckets = m_Scratch.Buckets;
+                foreach (var bucket in buckets) bucket.Clear();
+                for (int i = 0; i < Cells; i++)
                 {
                     distance[i] = Owner[i] >= 0 ? 0 : int.MaxValue;
                     if (Owner[i] >= 0 && BesideUnclaimed(i)) buckets[0].Add(i);
@@ -446,7 +480,7 @@ namespace ElectionAtlas.Model.Precincts
                     for (int dx = -1; dx <= 1; dx++)
                     {
                         int next = i + dy * Width + dx; // the outermost cells are always outside the district
-                        if (next >= 0 && next < Owner.Length && Owner[next] == kUnclaimed) return true;
+                        if (next >= 0 && next < Cells && Owner[next] == kUnclaimed) return true;
                     }
                 return false;
             }
@@ -462,11 +496,11 @@ namespace ElectionAtlas.Model.Precincts
                         if (dx * dx + dy * dy <= radius * radius + radius) disc.Add(dy * Width + dx);
 
                 int highest = -1;
-                for (int i = 0; i < Owner.Length; i++) highest = Math.Max(highest, Owner[i]);
+                for (int i = 0; i < Cells; i++) highest = Math.Max(highest, Owner[i]);
                 var count = new int[highest + 1];
                 var changes = new List<(int Cell, int Owner)>();
                 var near = new List<int>();   // cells to look at: every cell within reach of a border
-                var listed = new bool[Owner.Length];
+                var listed = GridScratch.Take(ref m_Scratch.Listed, Cells, true);
                 void AddAround(int cell)
                 {
                     int col = cell % Width, row = cell / Width;
@@ -480,7 +514,7 @@ namespace ElectionAtlas.Model.Precincts
                             near.Add(c);
                         }
                 }
-                for (int i = 0; i + Width < Owner.Length; i++)
+                for (int i = 0; i + Width < Cells; i++)
                     if (Owner[i] >= 0 && (Owner[i + 1] >= 0 && Owner[i + 1] != Owner[i] || Owner[i + Width] >= 0 && Owner[i + Width] != Owner[i])) AddAround(i);
 
                 for (int pass = 0; pass < kSmoothingPasses && near.Count > 0; pass++)
@@ -494,14 +528,14 @@ namespace ElectionAtlas.Model.Precincts
                         foreach (int o in disc)
                         {
                             int n = c + o;
-                            if (edge && ((uint)n >= (uint)Owner.Length || Math.Abs(n % Width - col) > radius)) continue;
+                            if (edge && ((uint)n >= (uint)Cells || Math.Abs(n % Width - col) > radius)) continue;
                             if (Owner[n] >= 0 && m_Box[n] == m_Box[c]) count[Owner[n]]++;
                         }
                         int most = count[best];
                         foreach (int o in disc)
                         {
                             int n = c + o;
-                            if (edge && ((uint)n >= (uint)Owner.Length || Math.Abs(n % Width - col) > radius)) continue;
+                            if (edge && ((uint)n >= (uint)Cells || Math.Abs(n % Width - col) > radius)) continue;
                             int owner = Owner[n];
                             if (owner < 0 || count[owner] == 0) continue;
                             if (count[owner] > most || (count[owner] == most && best != Owner[c] && owner < best)) { most = count[owner]; best = owner; }
@@ -538,11 +572,11 @@ namespace ElectionAtlas.Model.Precincts
             {
                 for (int pass = 0; pass < 4; pass++)
                 {
-                    var piece = new int[Owner.Length];
-                    for (int i = 0; i < piece.Length; i++) piece[i] = -1;
+                    var piece = GridScratch.Take(ref m_Scratch.Piece, Cells, false);
+                    for (int i = 0; i < Cells; i++) piece[i] = -1;
                     var pieces = new List<(int Owner, int First, int Cells, int Seeds, int Homes)>();
                     var stack = new Stack<int>();
-                    for (int start = 0; start < Owner.Length; start++)
+                    for (int start = 0; start < Cells; start++)
                     {
                         if (Owner[start] < 0 || piece[start] >= 0) continue;
                         int id = pieces.Count, owner = Owner[start], cells = 0, seeds = 0, homes = 0;
@@ -554,8 +588,11 @@ namespace ElectionAtlas.Model.Precincts
                             cells++;
                             if (m_Seed[c]) seeds++;
                             if (m_Home[c]) homes++;
-                            foreach (int n in Neighbours4(c))
+                            for (int k = 0; k < 4; k++)
+                            {
+                                int n = Neighbour4(c, k);
                                 if (n >= 0 && piece[n] < 0 && Owner[n] == owner) { piece[n] = id; stack.Push(n); }
+                            }
                         }
                         pieces.Add((owner, start, cells, seeds, homes));
                     }
@@ -581,17 +618,18 @@ namespace ElectionAtlas.Model.Precincts
 
                     // One pass over the grid counts the cell edges each moving piece shares with each other precinct.
                     var shared = new Dictionary<long, int>();
-                    for (int c = 0; c < Owner.Length; c++)
+                    for (int c = 0; c < Cells; c++)
                     {
                         int p = piece[c];
                         if (p < 0 || !moves[p]) continue;
-                        foreach (int n in Neighbours4(c))
-                            if (n >= 0 && Owner[n] >= 0 && Owner[n] != Owner[c])
-                            {
-                                long key = ((long)p << 20) | (uint)Owner[n];
-                                shared.TryGetValue(key, out int k);
-                                shared[key] = k + 1;
-                            }
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int n = Neighbour4(c, k);
+                            if (n < 0 || Owner[n] < 0 || Owner[n] == Owner[c]) continue;
+                            long key = ((long)p << 20) | (uint)Owner[n];
+                            shared.TryGetValue(key, out int edges);
+                            shared[key] = edges + 1;
+                        }
                     }
                     var target = new int[pieces.Count];
                     var bestShared = new int[pieces.Count];
@@ -605,11 +643,11 @@ namespace ElectionAtlas.Model.Precincts
                     for (int p = 0; p < pieces.Count; p++)
                         if (moves[p] && target[p] != pieces[p].Owner) { changed = true; Joined++; }
                     if (!changed) return;
-                    for (int c = 0; c < Owner.Length; c++)
+                    for (int c = 0; c < Cells; c++)
                     {
                         if (piece[c] < 0 || target[piece[c]] == Owner[c]) continue;
                         Owner[c] = target[piece[c]];
-                        (m_Moved ?? (m_Moved = new bool[Owner.Length]))[c] = true;
+                        (m_Moved ?? (m_Moved = GridScratch.Take(ref m_Scratch.Moved, Cells, true)))[c] = true;
                     }
                 }
             }
@@ -624,13 +662,18 @@ namespace ElectionAtlas.Model.Precincts
 
             public bool AnyMoved => m_Moved != null;
 
-            private IEnumerable<int> Neighbours4(int c)
+            /// <summary>The cell's k-th edge neighbour (k = 0..3: east, west, north, south), or -1 off the grid. A plain
+            /// method rather than an iterator: it runs for every cell of every piece, and an iterator allocates per cell.</summary>
+            private int Neighbour4(int c, int k)
             {
                 int col = c % Width, row = c / Width;
-                yield return col + 1 < Width ? c + 1 : -1;
-                yield return col > 0 ? c - 1 : -1;
-                yield return row + 1 < Height ? c + Width : -1;
-                yield return row > 0 ? c - Width : -1;
+                switch (k)
+                {
+                    case 0: return col + 1 < Width ? c + 1 : -1;
+                    case 1: return col > 0 ? c - 1 : -1;
+                    case 2: return row + 1 < Height ? c + Width : -1;
+                    default: return row > 0 ? c - Width : -1;
+                }
             }
 
             // ------------------------------------------------------------ tracing
@@ -700,7 +743,7 @@ namespace ElectionAtlas.Model.Precincts
 
             public void Trace(PrecinctShapes shapes, RoadSnap snap)
             {
-                var visited = new bool[(Height + 1) * Width + (Height + 1) * (Width + 1)];
+                var visited = GridScratch.Take(ref m_Scratch.Visited, (Height + 1) * Width + (Height + 1) * (Width + 1), true);
                 var chains = new List<Chain>();
 
                 // Chains between junctions (three or more labels meet), then closed loops with no junction.
@@ -718,7 +761,7 @@ namespace ElectionAtlas.Model.Precincts
                                 chains.Add(Walk(vx, vy, dir, visited, true));
 
                 var cells = new Dictionary<int, int>();
-                foreach (int owner in Owner) if (owner >= 0) { cells.TryGetValue(owner, out int k); cells[owner] = k + 1; }
+                for (int i = 0; i < Cells; i++) if (Owner[i] >= 0) { cells.TryGetValue(Owner[i], out int k); cells[Owner[i]] = k + 1; }
 
                 // Straightening a border or moving it onto a road can make it cross another, or flatten a precinct a few cells
                 // wide. The borders that do are redrawn on the grid itself, then with their corners there too.
