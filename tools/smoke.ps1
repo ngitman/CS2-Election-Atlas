@@ -15,7 +15,7 @@
     replay     Election Day replay stepped to its final frame; totals and seats equal the archive
     live       a live Election Day: the button beside Chirper comes and goes, both notices write cleanly
     map        the results map: geometry built and drawn, every district filled with its winner's color
-    precincts  the Debug precinct preview: plan built, triangles uploaded and drawn
+    precincts  saved precinct returns: live results gate, replay layer, uploaded triangles and save round trip
     bindings   every panel binding keeps its fixed shape; no UI write refused during the run
 
   The test adds an election and a poll, then puts the city's election data back from an in-memory save it took first.

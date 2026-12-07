@@ -160,7 +160,7 @@ export const liveElection$ = bindValue<boolean>(GROUP, "liveElection", false);
 export const partyEditor$ = bindValue<PartyEditorState | null>(GROUP, "partyEditor", null);
 /** The panel is collapsed to the map legend and districts are colored by result. */
 export const mapView$ = bindValue<boolean>(GROUP, "mapView", false);
-/** The map's precinct layer (for now from the Debug precinct preview). */
+/** The selected election's precinct layer, when precinct returns are available. */
 export const precinctMap$ = bindValue<PrecinctMap | null>(GROUP, "precinctMap", null);
 
 /** A party's share of a district's votes. The one place this is computed in the UI. */

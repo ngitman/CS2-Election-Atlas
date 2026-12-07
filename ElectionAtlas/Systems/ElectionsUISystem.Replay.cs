@@ -80,7 +80,7 @@ namespace ElectionAtlas.Systems
                 m_Replay.FollowGameClock(HourFor(m_LiveElectionDay.Value, ticks));
             }
             m_MapView.Update(false);
-            SetMapLayer("districts"); // the replay reports by district, and so does the map after it
+            SetMapLayer("districts");
             Invalidate();
             PublishReplay();
 #if DEV_TOOLS

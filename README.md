@@ -2,7 +2,7 @@
 
 A Cities: Skylines II mod that holds city elections. Once your city has a City Hall, every district votes on a schedule you set. Turnout and vote choice come from the residents who live there. Results are shown as exact numbers and on a map of your city.
 
-Version 0.1.0, an early beta for game version 1.7, published on Paradox Mods.
+Version 1.0.2 for game version 1.7, published on Paradox Mods.
 
 ## What it does
 
@@ -10,7 +10,7 @@ Version 0.1.0, an early beta for game version 1.7, published on Paradox Mods.
 - **Monthly polls.** Between elections, a poll each month shows voting intention among all voting-age residents and approval of the governing party, per district and citywide.
 - **Election Day.** By default a scheduled election plays out on the city clock: polls open at 07:00 and close at 19:00, then districts report in waves until midnight. Party standings appear only once counting starts. You can skip to the count or the final result. Any past election can be replayed from History.
 - **Live election button.** During Election Day a round button appears above the Chirper button, with a badge showing the polls or the count. Clicking it opens or closes the live count. Notices announce when the polls close and when the results are in.
-- **Results map.** Districts are colored by the winning party and shaded by margin. During an Election Day replay, districts stay grey until they report.
+- **Results map.** Districts and precincts are colored by the winning party and shaded by margin. Switch between the two layers after the results are posted. In archived replays, precincts reveal with their districts.
 - **District info panel.** Selecting a district adds an Election section to the game's own info panel.
 - **Parties per city.** Each city keeps its own party names, colors and political positions in its save. Every past election keeps the parties it was held with.
 - **Where voters live.** Besides who residents are, the vote leans by where they live: dense neighbourhoods lean left, sprawling or remote ones lean right. You can turn this off.
@@ -68,6 +68,7 @@ In **Options → Election Atlas**:
 | Election results | Watch Election Day · Show final results |
 | Election Day pace | City clock · Faster (a few seconds per hour, whatever the city's speed) |
 | Election notifications | On · Off. The live button and its notices. With Show final results, only the results notice appears. |
+| Precinct maps | On · Off. Off skips precinct boundaries and results for new elections; ones already recorded stay. |
 | **Rules** | |
 | Who governs | Popular vote · Most districts (a tie goes to the popular vote) |
 | Turnout preset | US general (~65%) · US municipal (~25%) · UK general (~67%) · Nordic (~80%) |
@@ -96,11 +97,11 @@ Each district's result comes from its residents' age, education, wealth and job,
 Cities: Skylines II is single-player. The mod is in English only for now.
 
 **What are precincts?**
-An in-development preview that only appears in Debug builds. It isn't part of the release.
+Precincts are smaller voting areas within a drawn district. In the map legend, choose **Precincts** and click a precinct to see its votes, turnout and margin. Elections held with 1.0.1 or later save their precinct shapes and results. Precincts are drawn on the districts and roads as they stand just before each election. To skip precincts, turn off **Precinct maps** in Options.
 
 ## Known issues and reporting bugs
 
-- This is an early beta. Saves are designed to load without the mod, but keep a copy of any city you care about.
+- Saves are designed to load without the mod. Keep a copy of any city you care about.
 - With two parties close to the centre, results are close to 50/50 everywhere. Move the parties apart in the editor.
 
 To report a bug, open an issue on [GitHub](https://github.com/ngitman/CS2-Election-Atlas/issues). Please include:
@@ -134,7 +135,7 @@ Where the main concepts live:
 | Election Day | `ElectionDay.cs`, `ElectionNight.cs`, `ElectionNightPlayback.cs`; UI in `ElectionsUISystem.Replay.cs` |
 | Saving | `ElectionAtlas/Systems/ElectionStoreSystem.cs` |
 | Map overlay | `ElectionAtlas/Systems/ElectionMapSystem.cs` |
-| Precincts (in development) | `ElectionAtlas.Model/Precincts/` |
+| Precinct planning and returns | `ElectionAtlas.Model/Precincts/` |
 
 Code under `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled only into Debug builds.
 

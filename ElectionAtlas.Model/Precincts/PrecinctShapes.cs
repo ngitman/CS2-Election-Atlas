@@ -42,6 +42,13 @@ namespace ElectionAtlas.Model.Precincts
             for (int i = 0; i < precincts; i++) Rings[i] = new List<int[]>();
         }
 
+        internal static PrecinctShapes FromReturns(IReadOnlyList<PrecinctSnapshot> precincts)
+        {
+            var shapes = new PrecinctShapes(precincts.Count);
+            for (int q = 0; q < precincts.Count; q++) shapes.Rings[q].AddRange(precincts[q].Rings);
+            return shapes;
+        }
+
         public static PrecinctShapes Build(BlockGraph graph, PrecinctPlan plan, PrecinctMapAreas areas = null, int cellCm = DefaultCellCm)
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
