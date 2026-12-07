@@ -30,7 +30,7 @@ namespace ElectionAtlas.Dev
         private ElectionsUISystem m_ElectionUI;
         private TimeSystem m_TimeSystem;
         private VoterReader m_Reader; // its own instance: never the one the census is using
-        private PrecinctExport m_PrecinctExport;
+        private PrecinctInputReader m_PrecinctExport;
 
         private ValueBinding<string> m_Status;
 
@@ -42,7 +42,7 @@ namespace ElectionAtlas.Dev
             m_ElectionUI = World.GetOrCreateSystemManaged<ElectionsUISystem>();
             m_TimeSystem = World.GetOrCreateSystemManaged<TimeSystem>();
             m_Reader = new VoterReader(this);
-            m_PrecinctExport = new PrecinctExport(this);
+            m_PrecinctExport = new PrecinctInputReader(this);
 
             AddBinding(new ValueBinding<bool>(kGroup, "devTools", true));
             AddBinding(m_Status = new ValueBinding<string>(kGroup, "devStatus", "Developer tools ready."));

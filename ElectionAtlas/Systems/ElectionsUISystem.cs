@@ -93,6 +93,7 @@ namespace ElectionAtlas.Systems
         {
             base.OnUpdate();
             if (!m_Elections.HasLoadedCity) return;
+            m_Elections.CollectPrecinctCounts();
 #if DEV_TOOLS
             if (m_NoticeSnapshot != null && !IsArchived(m_NoticeSnapshot)) ClearElectionNotice(); // after a dev Reset
 #endif
@@ -127,6 +128,7 @@ namespace ElectionAtlas.Systems
 
             // The live election and any city-clock day keep playing while the panel is closed.
             UpdateReplay();
+            RefreshPrecinctMap();
             if (!m_PanelOpen.value && !opening) return;
             RefreshPanel();
             if (opening) m_PanelOpen.Update(true);

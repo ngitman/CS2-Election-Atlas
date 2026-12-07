@@ -155,7 +155,8 @@ namespace ElectionAtlas.Systems
 
         protected override void OnUpdate()
         {
-            var election = !m_Disabled && m_UI.MapView ? m_UI.ShownElection : null;
+            var replay = m_UI.MapReplay;
+            var election = !m_Disabled && m_UI.MapView ? replay?.Night.Snapshot ?? m_UI.ShownElection : null;
             bool precincts = !m_Disabled && m_UI.VisiblePrecincts != null;
             m_Visible = election != null || precincts;
             if (!m_Visible)
@@ -168,10 +169,11 @@ namespace ElectionAtlas.Systems
 
             // Geometry and color have separate lifetimes. A reporting wave only changes existing triangles' colors.
             uint signature = GeometrySignature();
-            var replay = m_UI.MapReplay;
             int frame = replay?.MapFrame ?? int.MaxValue; // a change key only; which districts show is replay.IsRegionShown
             bool rebuild = !m_Built || signature != m_BuiltSignature;
-            bool recolor = election != m_ColoredFor || replay != m_ShownReplay || frame != m_ReportFrame || precincts != m_ShownPrecincts;
+            bool newReport = replay != m_ShownReplay || frame != m_ReportFrame;
+            bool layerChanged = precincts != m_ShownPrecincts;
+            bool recolor = election != m_ColoredFor || newReport || layerChanged;
 #if DEV_TOOLS
             long started = rebuild || recolor ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 #endif
@@ -194,6 +196,7 @@ namespace ElectionAtlas.Systems
                             m_ReportFrame = frame;
                         }
                         if (precincts && m_PrecinctsBuiltFor != m_PrecinctPreview) BuildPrecincts(m_PrecinctPreview);
+                        else if (precincts && (newReport || layerChanged)) RecolorPrecincts();
                     }
                 }
                 catch (Exception e)
@@ -393,8 +396,7 @@ namespace ElectionAtlas.Systems
             var edges = new Vector4[preview.PrecinctColors.Length];
             for (int i = 0; i < fills.Length; i++)
             {
-                fills[i] = ResultMapRenderer.Linear(preview.PrecinctColors[i], kFillAlpha);
-                edges[i] = PrecinctEdge(preview.PrecinctColors[i]);
+                PrecinctColors(i, false, out fills[i], out edges[i]);
             }
 
             foreach (var t in preview.Geometry.Triangles)
@@ -457,12 +459,30 @@ namespace ElectionAtlas.Systems
             return ResultMapRenderer.Linear(Channel(16) | Channel(8) | Channel(0), kEdgeAlpha);
         }
 
-        private void Paint(int precinct, bool selected)
+        private void PrecinctColors(int precinct, bool selected, out Vector4 fill, out Vector4 edge)
+        {
+            if (!m_PrecinctPreview.IsReported(precinct, m_ShownReplay))
+            {
+                fill = (Vector4)kNoResultFill.linear;
+                edge = (Vector4)kNoResultEdge.linear;
+                return;
+            }
+            uint rgb = m_PrecinctPreview.PrecinctColors[precinct];
+            fill = ResultMapRenderer.Linear(rgb, selected ? kSelectedFillAlpha : kFillAlpha);
+            edge = selected ? ResultMapRenderer.Linear(kSelectedEdge, 1f) : PrecinctEdge(rgb);
+        }
+
+        private void RecolorPrecincts()
+        {
+            if (m_PrecinctStart == null) return;
+            for (int q = 0; q < m_PrecinctPreview.Precincts; q++) Paint(q, q == m_Highlighted, upload: false);
+            if (m_Precincts.Count > 0) m_Precincts.UploadRange(0, m_Precincts.Count);
+        }
+
+        private void Paint(int precinct, bool selected, bool upload = true)
         {
             if (precinct < 0 || precinct + 1 >= m_PrecinctStart.Length) return;
-            uint rgb = m_PrecinctPreview.PrecinctColors[precinct];
-            var fill = ResultMapRenderer.Linear(rgb, selected ? kSelectedFillAlpha : kFillAlpha);
-            var edge = selected ? ResultMapRenderer.Linear(kSelectedEdge, 1f) : PrecinctEdge(rgb);
+            PrecinctColors(precinct, selected, out var fill, out var edge);
             int first = m_PrecinctStart[precinct], end = m_PrecinctStart[precinct + 1];
             var list = m_Precincts.Triangles;
             for (int i = first; i < end; i++)
@@ -472,7 +492,7 @@ namespace ElectionAtlas.Systems
                 t.EdgeColor = edge;
                 list[i] = t;
             }
-            if (end > first) m_Precincts.UploadRange(first, end - first);
+            if (upload && end > first) m_Precincts.UploadRange(first, end - first);
         }
 
         private static Vector2 XZ(int xCm, int zCm) => new Vector2(xCm / 100f, zCm / 100f);

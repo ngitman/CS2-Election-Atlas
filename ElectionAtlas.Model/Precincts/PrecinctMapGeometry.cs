@@ -37,7 +37,14 @@ namespace ElectionAtlas.Model.Precincts
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
             if (plan == null) throw new ArgumentNullException(nameof(plan));
-            shapes = shapes ?? PrecinctShapes.Build(graph, plan, areas);
+            return Triangulate(shapes ?? PrecinctShapes.Build(graph, plan, areas));
+        }
+
+        public static PrecinctMapGeometry FromReturns(IReadOnlyList<PrecinctSnapshot> precincts) =>
+            Triangulate(PrecinctShapes.FromReturns(precincts));
+
+        private static PrecinctMapGeometry Triangulate(PrecinctShapes shapes)
+        {
             var map = new PrecinctMapGeometry(shapes);
             var xz = new List<int>();
             for (int q = 0; q < shapes.Rings.Length; q++)

@@ -24,6 +24,10 @@ namespace ElectionAtlas.Systems
 
         /// <summary>The replay's Close button.</summary>
         internal void DevCloseReplay() => CloseReplay();
+
+        internal void DevSetMapLayer(string layer) => SetMapLayer(layer);
+        internal void DevMarkReplayLive() => BeginLiveElection();
+        internal void DevFinishReplay() => SkipToFinal();
     }
 }
 #endif

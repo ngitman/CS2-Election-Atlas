@@ -66,7 +66,7 @@ namespace ElectionAtlas.Systems
             if (!TerrainUtils.Raycast(ref heights, line, false, out float t, out _, out _)) return;
             var point = MathUtils.Position(line, t);
             int precinct = preview.PrecinctAt(point.x, point.z);
-            if (precinct < 0) return; // outside every precinct: an ordinary click on nothing
+            if (precinct < 0 || !preview.IsReported(precinct, m_UI.MapReplay)) return;
 
             var district = DistrictKey.ToEntity(preview.DistrictIds[precinct]);
             if (!EntityManager.Exists(district) || !EntityManager.HasComponent<District>(district)) return; // deleted since the preview

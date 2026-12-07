@@ -7,37 +7,29 @@ using ElectionAtlas.Systems;
 namespace ElectionAtlas.Dev
 {
     /// <summary>
-    /// Dev builds only. "Preview precinct map": the first in-game precinct overlay (PRECINCTS.md phase 5), before precinct
-    /// returns are saved with elections (phase 4). It reads the city, draws a Random Medium plan on today's roads, runs
+    /// Dev builds only. "Preview precinct map" reads the city, draws a Random Medium plan on today's roads, runs
     /// the next election as today's voters would decide it (the same parameters a real election uses), allocates its
     /// district results exactly to the precincts, and hands the map its triangles and winner-and-margin colors.
     /// Nothing is saved or recorded.
     /// </summary>
     internal static class PrecinctPreviewBuilder
     {
-        /// <summary>The owner's pick for the first overlay (2026-11-30): districts aim for at least this area per precinct.</summary>
-        public const int AreaTargetM2 = 80_000;
-
-        public static string Build(PrecinctExport export, VoterReader reader, ElectionSystem elections, ElectionsUISystem ui,
+        public static string Build(PrecinctInputReader export, VoterReader reader, ElectionSystem elections, ElectionsUISystem ui,
             MapTint tint, string city, string source)
         {
             var total = Stopwatch.StartNew();
             var input = export.BuildInput(reader, city, source, out var table, out var districts, out string inputTiming);
             if (table.TotalVoters == 0) return "No voters yet, so there are no precincts to show.";
 
-            var settings = new PlanSettings { Mode = PrecinctMode.Random, Size = PrecinctSize.Medium, MinimumAverageAreaM2 = AreaTargetM2 };
             var sw = Stopwatch.StartNew();
-            var graph = BlockGraph.Build(input, BlockSettings.ForCap(settings.CapForCity(input.TotalVoters)));
-            double graphMs = sw.Elapsed.TotalMilliseconds;
-
-            sw.Restart();
-            var plan = PrecinctPlanner.Plan(graph, settings, 1);
+            var prepared = PreparedPrecincts.Build(input);
+            var graph = prepared.Graph;
+            var plan = prepared.Plan;
             double planMs = sw.Elapsed.TotalMilliseconds;
 
             // Shapes before votes: a stray piece that joins the precinct around it takes its homes along.
             sw.Restart();
-            var geometry = PrecinctMapGeometry.Build(graph, plan);
-            plan.MoveUnits(graph, geometry.Shapes.UnitMoves);
+            var geometry = PrecinctMapGeometry.Build(graph, plan, shapes: prepared.Shapes);
             double geometryMs = sw.Elapsed.TotalMilliseconds;
 
             sw.Restart();
@@ -104,7 +96,7 @@ namespace ElectionAtlas.Dev
             Mod.Log.Info($"[precincts] preview: {plan.Precincts.Length} precincts in {plan.Districts.Count} districts, {geometry.Triangles.Count} triangles " +
                 $"({geometry.Polygons} shapes, {geometry.FailedPolygons} not fully triangulated; {shapes.Cells} grid cells, {shapes.PiecesJoined} stray pieces joined, {shapes.UnitMoves.Count} units moved with them, " +
                 $"{shapes.OutlineFallbacks} edges kept on the grid, {shapes.PlainBorders} borders redrawn on the grid, {shapes.BrokenRings} broken rings), " +
-                $"{allocation.UnallocatedDistricts.Count} districts without exact returns; {inputTiming}, blocks {graphMs:0} ms, plan {planMs:0} ms, " +
+                $"{allocation.UnallocatedDistricts.Count} districts without exact returns; {inputTiming}, plan and shapes {planMs:0} ms, " +
                 $"election and allocation {electionMs:0} ms, triangles {geometryMs:0} ms, total {total.Elapsed.TotalMilliseconds:0} ms");
             return $"Precinct preview: {plan.Precincts.Length} precincts, {geometry.Triangles.Count:N0} triangles, built in {total.Elapsed.TotalMilliseconds:0} ms. " +
                 "The map shows it now; switch with Districts / Precincts in the legend.";

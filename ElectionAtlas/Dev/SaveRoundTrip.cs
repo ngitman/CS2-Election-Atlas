@@ -1,6 +1,7 @@
 #if DEV_TOOLS
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ElectionAtlas.Model;
 using ElectionAtlas.Systems;
 using Unity.Collections;
@@ -126,6 +127,15 @@ namespace ElectionAtlas.Dev
                         x.Margin == y.Margin && x.MapColor == y.MapColor && x.PartyVotes.Length == y.PartyVotes.Length;
                     for (int v = 0; same && v < x.PartyVotes.Length; v++) same = x.PartyVotes[v] == y.PartyVotes[v];
                     Expect(same, $"{e} district '{x.Name}'");
+                }
+                Expect(a.Precincts.Count == b.Precincts.Count, $"{e} precinct count");
+                for (int q = 0; q < Math.Min(a.Precincts.Count, b.Precincts.Count); q++)
+                {
+                    var x = a.Precincts[q];
+                    var y = b.Precincts[q];
+                    Expect(x.District == y.District && x.Number == y.Number && x.Tally.Eligible == y.Tally.Eligible &&
+                        x.MapColor == y.MapColor && x.PartyVotes.SequenceEqual(y.PartyVotes) && x.Rings.Length == y.Rings.Length &&
+                        x.Rings.Zip(y.Rings, (left, right) => left.SequenceEqual(right)).All(same => same), $"{e} precinct {q + 1}");
                 }
             }
 
