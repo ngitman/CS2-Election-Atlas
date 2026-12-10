@@ -2,7 +2,7 @@
 
 A Cities: Skylines II mod that holds city elections. Once your city has a City Hall, every district votes on a schedule you set. Turnout and vote choice come from the residents who live there. Results are shown as exact numbers and on a map of your city.
 
-Version 1.0.2 for game version 1.7, published on Paradox Mods.
+Version 1.0.3 for game version 1.7, published on Paradox Mods.
 
 ## What it does
 
