@@ -17,6 +17,11 @@ class EmitStylesPlugin {
   }
 }
 
+// The release version lives in one place, the Paradox Mods publish configuration.
+const publishConfig = fs.readFileSync(path.join(__dirname, "..", "Properties", "PublishConfiguration.xml"), "utf8");
+const versionMatch = /<ModVersion Value="([^"]+)"/.exec(publishConfig);
+if (!versionMatch) throw new Error("ModVersion not found in Properties/PublishConfiguration.xml");
+
 // The game reads this header to register the UI module's id, author, version and dependencies
 // (without it the module registers with null metadata). Same fields as the toolchain's UI template.
 const header = [
@@ -24,7 +29,7 @@ const header = [
   " * Cities: Skylines II UI Module",
   ` * Id: ${mod.id}`,
   ` * Author: ${mod.author}`,
-  ` * Version: ${mod.version}`,
+  ` * Version: ${versionMatch[1]}`,
   ` * Dependencies: ${mod.dependencies.join(",")}`,
   " */",
 ].join("\n");
