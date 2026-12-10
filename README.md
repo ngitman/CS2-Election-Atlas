@@ -143,4 +143,6 @@ Code under `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled onl
 
 ## License
 
-[MIT](LICENSE). Cities: Skylines II and its assemblies belong to Colossal Order and Paradox Interactive; none of their files are in this repository.
+[GNU GPL version 3](LICENSE), with an additional permission under section 7: the mod may be linked with and distributed alongside Cities: Skylines II and its proprietary assemblies and libraries (including through Paradox Mods) without those becoming subject to the GPL. Versions up to 1.0.3 were released under the MIT License.
+
+Cities: Skylines II and its assemblies belong to Colossal Order and Paradox Interactive; none of their files are in this repository.
