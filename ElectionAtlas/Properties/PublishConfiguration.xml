@@ -23,8 +23,8 @@ Election history, precinct returns, and each city's parties are saved with the c
 	</LongDescription>
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="1.0.2" />
+	<ModVersion Value="1.0.4" />
 	<GameVersion Value="1.7.*" />
-	<ChangeLog Value="Precinct fixes. A save with a damaged precinct record now keeps its election history (only that election loses its precincts). Saving no longer waits more than a few seconds for precincts still being counted. Precincts are planned only for the census an election uses, not after every district edit. New option: Precinct maps, on by default; turn it off to skip precinct work for new elections. Performance: precinct boundaries take about a third less time and about a sixth of the memory to prepare, and the monthly census no longer works on the game's main thread when it finishes. Built for game version 1.7." />
+	<ChangeLog Value="License change: Election Atlas is now released under the GNU GPL version 3, with an exception that allows it to be combined with the game and distributed through Paradox Mods. Build fix: the macOS library no longer contains a file path from the computer it was built on. No gameplay changes from 1.0.3." />
 	<ExternalLink Type="github" Url="https://github.com/ngitman/CS2-Election-Atlas" />
 </Publish>
