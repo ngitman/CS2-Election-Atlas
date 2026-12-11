@@ -1,0 +1,13 @@
+<!--
+	Applies to every project in the repository.
+	Keep the build machine's folders out of what the compiler writes. DeterministicSourcePaths maps the repository
+	folder to /_/ in assemblies and PDBs (sequence points, CallerFilePath and the SourceLink map), and Deterministic
+	makes the same source give the same bytes. The Burst libraries get the same treatment in ElectionAtlas.csproj
+	(ScrubBurstInstallName), and every Release payload is checked for local paths (CheckForLocalPaths).
+-->
+<Project>
+	<PropertyGroup>
+		<Deterministic>true</Deterministic>
+		<DeterministicSourcePaths>true</DeterministicSourcePaths>
+	</PropertyGroup>
+</Project>

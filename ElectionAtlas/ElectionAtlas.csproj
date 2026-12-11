@@ -88,7 +88,12 @@
 	-->
 	<!-- DeployWIP deletes the mod folder before copying. While the game runs it holds the Burst DLL, so the delete
 		fails halfway and leaves the running game without its UI files. Refuse up front instead. -->
-	<Target Name="RefuseDeployWhileGameRuns" BeforeTargets="DeployWIP" Condition="'$(HasModToolchain)' == 'true' And '$(NeedBuild)' == 'true'">
+	<!-- A build staged elsewhere (-p:LocalModsPath=... -p:UserDataPath=..., as for a release package) leaves the game's files alone. -->
+	<PropertyGroup>
+		<GameModsPath>$([System.Environment]::GetEnvironmentVariable('CSII_LOCALMODSPATH', 'EnvironmentVariableTarget.User'))</GameModsPath>
+		<DeploysToGame Condition="'$(LocalModsPath.TrimEnd(`\`).ToUpperInvariant())' == '$(GameModsPath.TrimEnd(`\`).ToUpperInvariant())'">true</DeploysToGame>
+	</PropertyGroup>
+	<Target Name="RefuseDeployWhileGameRuns" BeforeTargets="DeployWIP" Condition="'$(HasModToolchain)' == 'true' And '$(NeedBuild)' == 'true' And '$(DeploysToGame)' == 'true'">
 		<Exec Command="powershell -NoProfile -Command &quot;if (Get-Process -Name Cities2 -ErrorAction SilentlyContinue) { exit 3 }&quot;" IgnoreExitCode="true" StandardOutputImportance="low">
 			<Output TaskParameter="ExitCode" PropertyName="GameRunningCode" />
 		</Exec>
@@ -106,6 +111,109 @@
 	</Target>
 
 	<!--
+		Burst links the macOS library in a temp folder under the user profile (the toolchain's .cache\Modding\Burst,
+		which no setting moves), and the linker records that full path as the library's install name. Nothing reads
+		it: the game loads the library by its own path. Replace it with a neutral name before the output is deployed.
+	-->
+	<UsingTask TaskName="SetMachOInstallName" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<File ParameterType="System.String" Required="true" />
+			<InstallName ParameterType="System.String" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				const uint MachO64 = 0xFEEDFACF;
+				const int IdDylib = 0xD, CodeSignature = 0x1D;
+				var bytes = System.IO.File.ReadAllBytes(File);
+				if (bytes.Length < 32 || BitConverter.ToUInt32(bytes, 0) != MachO64)
+				{
+					Log.LogError("{0} is not a 64-bit Mach-O library.", File);
+					return false;
+				}
+				int commands = BitConverter.ToInt32(bytes, 16);
+				int offset = 32, renamed = 0;
+				var name = System.Text.Encoding.ASCII.GetBytes(InstallName);
+				for (int i = 0; i < commands; i++)
+				{
+					int command = BitConverter.ToInt32(bytes, offset), size = BitConverter.ToInt32(bytes, offset + 4);
+					if (command == CodeSignature)
+					{
+						Log.LogError("{0} is code-signed; changing its install name would break the signature.", File);
+						return false;
+					}
+					if (command == IdDylib)
+					{
+						int nameOffset = BitConverter.ToInt32(bytes, offset + 8), room = size - nameOffset;
+						if (name.Length >= room)
+						{
+							Log.LogError("The install name '{0}' does not fit in {1} ({2} bytes).", InstallName, File, room);
+							return false;
+						}
+						Array.Clear(bytes, offset + nameOffset, room);
+						Array.Copy(name, 0, bytes, offset + nameOffset, name.Length);
+						renamed++;
+					}
+					offset += size;
+				}
+				if (renamed != 1)
+				{
+					Log.LogError("{0} has {1} install names; expected one.", File, renamed);
+					return false;
+				}
+				System.IO.File.WriteAllBytes(File, bytes);
+				Log.LogMessage(MessageImportance.High, "Set the install name of {0} to {1}", System.IO.Path.GetFileName(File), InstallName);
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<Target Name="ScrubBurstInstallName" AfterTargets="RunModPostProcessor" BeforeTargets="DeployWIP" Condition="'$(HasModToolchain)' == 'true' And '$(NeedBuild)' == 'true' And Exists('$(OutDir)$(TargetName)_mac_x86_64.bundle')">
+		<SetMachOInstallName File="$(OutDir)$(TargetName)_mac_x86_64.bundle" InstallName="@rpath/$(TargetName)_mac_x86_64.bundle" />
+	</Target>
+
+	<!--
+		Fails when any file holds a path from the build machine: the user profile (with \, \\ or / separators, in
+		ASCII or UTF-16) or the repository folder. Run on every Release payload and again before publishing.
+	-->
+	<UsingTask TaskName="CheckForLocalPaths" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+			<Paths ParameterType="System.String[]" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				var needles = new System.Collections.Generic.List<(string Text, byte[] Bytes)>();
+				foreach (var path in Paths)
+				{
+					string trimmed = path.TrimEnd('\\', '/');
+					if (trimmed.Length < 4) continue;
+					foreach (var form in new[] { trimmed, trimmed.Replace("\\", "\\\\"), trimmed.Replace('\\', '/') })
+					{
+						needles.Add((form, System.Text.Encoding.UTF8.GetBytes(form)));
+						needles.Add((form + " (UTF-16)", System.Text.Encoding.Unicode.GetBytes(form)));
+					}
+				}
+				foreach (var item in Files)
+				{
+					var bytes = System.IO.File.ReadAllBytes(item.ItemSpec);
+					foreach (var needle in needles)
+					{
+						for (int i = 0; i + needle.Bytes.Length <= bytes.Length; i++)
+						{
+							int j = 0;
+							while (j < needle.Bytes.Length && char.ToLowerInvariant((char)bytes[i + j]) == char.ToLowerInvariant((char)needle.Bytes[j])) j++;
+							if (j == needle.Bytes.Length)
+							{
+								Log.LogError("{0} contains a path from this computer ({1}) at byte {2}.", item.ItemSpec, needle.Text, i);
+								break;
+							}
+						}
+					}
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<!--
 		The toolchain's DeployWIP target deletes Mods\ElectionAtlas and copies in the C# output, which would
 		also delete the UI bundle. Rebuild the UI straight after, into the same folder, so one `dotnet build`
 		deploys everything. Skip with -p:SkipUI=true.
@@ -120,7 +228,16 @@
 		<!-- Unity's IL postprocessor reads the managed PDB during the build. Keep symbols in bin, outside the upload. -->
 		<Delete Files="$(DeployDir)\ElectionAtlas.pdb;$(DeployDir)\ElectionAtlas.Model.pdb;$(DeployDir)\ElectionAtlas_win_x86_64.pdb" />
 		<Copy SourceFiles="$(MSBuildProjectDirectory)\..\LICENSE" DestinationFolder="$(DeployDir)" />
+		<ItemGroup>
+			<DeployedPayload Include="$(DeployDir)\**\*" />
+		</ItemGroup>
+		<CheckForLocalPaths Files="@(DeployedPayload)" Paths="@(LocalBuildPath)" />
 	</Target>
+
+	<ItemGroup>
+		<LocalBuildPath Include="$(USERPROFILE)" />
+		<LocalBuildPath Include="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))" />
+	</ItemGroup>
 
 	<!--
 		Publishing (Properties\PublishProfiles; the Paradox Mods listing already exists, so a release is a new version):
@@ -145,5 +262,6 @@
 		</ItemGroup>
 		<Error Condition="!Exists('%(ReleasePayload.Identity)')" Text="The Release payload is missing %(ReleasePayload.Filename)%(ReleasePayload.Extension)." />
 		<Error Condition="'@(ExtraReleasePayload)' != ''" Text="Publish from a clean Release content folder containing only the mod binaries, UI and license." />
+		<CheckForLocalPaths Files="@(ReleasePayload)" Paths="@(LocalBuildPath)" />
 	</Target>
 </Project>
