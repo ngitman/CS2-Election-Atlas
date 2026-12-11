@@ -264,4 +264,14 @@
 		<Error Condition="'@(ExtraReleasePayload)' != ''" Text="Publish from a clean Release content folder containing only the mod binaries, UI and license." />
 		<CheckForLocalPaths Files="@(ReleasePayload)" Paths="@(LocalBuildPath)" />
 	</Target>
+
+	<!--
+		tools\release.ps1 builds the Release mod into a staging folder (-p:LocalModsPath=<stage>\Mods -p:UserDataPath=<stage>),
+		then checks and uploads exactly those files. `dotnet publish` would rebuild first, so these run the same checks and
+		publisher on the staged folder without building. The toolchain targets named here only resolve paths and check settings.
+		  dotnet msbuild ElectionAtlas\ElectionAtlas.csproj -t:ValidateStagedRelease -p:Configuration=Release -p:LocalModsPath=... -p:UserDataPath=...
+		  dotnet msbuild ElectionAtlas\ElectionAtlas.csproj -t:PublishStagedRelease -p:Configuration=Release -p:PublishProfile=PublishNewVersion -p:LocalModsPath=... -p:UserDataPath=...
+	-->
+	<Target Name="ValidateStagedRelease" DependsOnTargets="BuildGetFullPaths;PublishGetFullPaths;ValidateReleasePayload" />
+	<Target Name="PublishStagedRelease" DependsOnTargets="BuildGetFullPaths;PublishGetFullPaths;CheckModPublisherCommand;CheckModPublisherPath;CheckPublishConfigurationPath;RunModPublisher" />
 </Project>

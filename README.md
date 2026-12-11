@@ -141,6 +141,11 @@ Code under `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled onl
 
 **Building from source:** install the modding toolchain from the game's **Options → Modding**, then run `dotnet build ElectionAtlas.sln`. The model tests (`dotnet test ElectionAtlas.Model.Tests`) don't need the game.
 
+- **Setup on Windows:** `winget configure .config\configuration.winget` installs or updates Git, the GitHub CLI, the .NET 8 SDK and Node.js 24 (the version in `ElectionAtlas/UI/.nvmrc`, which CI uses too). `tools\doctor.ps1` checks the rest and changes nothing: the modding toolchain, the publisher, and whether the game loads your Paradox Mods subscription or a local build. `tools\dev.ps1` and `tools\release.ps1` run the checks they need and stop on anything that must be fixed.
+
+- **CI:** every pull request and every push to `main` runs the model tests, builds the Lab, and typechecks and bundles the UI (`.github/workflows/ci.yml`). The mod itself isn't built there: it compiles against the game's own files, which never leave your machine.
+- **Releases** are built locally with `tools\release.ps1`. `-Version 1.0.5` sets the version and drafts the changelog from the pull requests merged since the last release. A plain run checks everything and stages the Release build in `dist\paradox-<version>`, outside the game's Mods folder. It also writes `dist\ElectionAtlas-<version>.zip` and its SHA-256. `-Publish` uploads that build to Paradox Mods after you type the version to confirm, and `-Tag` commits and tags the release. `-DryRun` runs it all without changing or uploading anything.
+
 ## License
 
 [GNU GPL version 3](LICENSE), with an additional permission under section 7: the mod may be linked with and distributed alongside Cities: Skylines II and its proprietary assemblies and libraries (including through Paradox Mods) without those becoming subject to the GPL. Versions up to 1.0.3 were released under the MIT License.

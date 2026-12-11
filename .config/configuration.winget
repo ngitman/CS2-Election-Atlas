@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://aka.ms/configuration-dsc-schema/0.2
+#
+# The tools for building, testing and releasing Election Atlas on Windows:
+#   winget configure .config\configuration.winget
+# Installs what's missing and updates these four to their latest release (asks for administrator rights once).
+# Steam and the game are left alone. The modding toolchain comes from the game's Options > Modding;
+# tools\doctor.ps1 checks that and the rest.
+properties:
+  configurationVersion: 0.2.0
+  resources:
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: git
+      directives:
+        description: Git (tools\release.ps1 needs 2.31 or later)
+        securityContext: elevated
+      settings:
+        id: Git.Git
+        source: winget
+        useLatest: true
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: github-cli
+      directives:
+        description: GitHub CLI, for pull requests
+        securityContext: elevated
+      settings:
+        id: GitHub.cli
+        source: winget
+        useLatest: true
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: dotnet-sdk-8
+      directives:
+        description: .NET 8 SDK (the model tests and the Lab target net8.0)
+        securityContext: elevated
+      settings:
+        id: Microsoft.DotNet.SDK.8
+        source: winget
+        useLatest: true
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: nodejs
+      directives:
+        description: Node.js 24 for the UI, the same major version as ElectionAtlas/UI/.nvmrc and CI
+        securityContext: elevated
+      settings:
+        id: OpenJS.NodeJS.24
+        source: winget
+        useLatest: true

@@ -1,0 +1,58 @@
+# Checks that need no game files: the election model's tests, the Lab, and the UI bundle.
+# The mod itself (ElectionAtlas.csproj) is not built here. It compiles against the game's own DLLs, which must
+# never be uploaded, and the toolchain's Burst post-processing runs only on a machine with the game installed.
+# Release builds come from tools\release.ps1 on the owner's PC.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  model:
+    name: Model tests and Lab
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Model tests
+        run: dotnet test ElectionAtlas.Model.Tests --nologo
+      - name: Build the Lab
+        run: dotnet build ElectionAtlas.Lab --nologo
+
+  ui:
+    name: UI typecheck and bundle
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ElectionAtlas/UI
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ElectionAtlas/UI/.nvmrc
+          cache: npm
+          cache-dependency-path: ElectionAtlas/UI/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      # CSII_USERDATAPATH is unset on the runner, so webpack writes to ElectionAtlas/UI/dist.
+      - name: Bundle
+        run: npm run build
+      - name: Check the bundle
+        shell: pwsh
+        run: |
+          foreach ($file in 'dist/ElectionAtlas.mjs', 'dist/ElectionAtlas.css') {
+            if (-not (Test-Path $file)) { throw "$file was not built." }
+          }

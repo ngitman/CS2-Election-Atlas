@@ -40,6 +40,9 @@ if ($game) {
 }
 
 if (-not $NoBuild) {
+    # Prints only problems: missing tools or toolchain, or a Paradox Mods subscription that would load as a second copy.
+    & (Join-Path $PSScriptRoot 'doctor.ps1') -For Test, Build, Deploy
+    if ($LASTEXITCODE -ne 0) { throw "This PC is missing something the build needs (the FIX lines above)." }
     Write-Host "Building and deploying (Debug, with developer tools)..." -ForegroundColor Cyan
     $buildArgs = @('build', (Join-Path $repo 'ElectionAtlas.sln'), '-c', 'Debug', '-nologo', '-v', 'q')
     if ($SkipUI) { $buildArgs += '-p:SkipUI=true' }
