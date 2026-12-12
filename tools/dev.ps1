@@ -6,7 +6,7 @@
 .DESCRIPTION
   A Debug build puts the core (ElectionAtlas.dll and the UI) in Mods\ElectionAtlas and the hot module
   (ElectionAtlas.Hot.dll) in the hot reloader's folder: %LOCALAPPDATA%\cs2dev\hot, or CS2_HOTRELOAD_DIR. The
-  HotReloadLoader mod (github.com/ngitman/cs2-hot-loader) loads it from there. Without that mod installed, or with
+  HotReloadLoader mod (github.com/ngitman/cimworks) loads it from there. Without that mod installed, or with
   -NoHotReload, both go in Mods\ElectionAtlas, as players get them, and -Hot isn't available.
 
   Needs a restart (a full build) instead of -Hot: ElectionAtlas\ (settings, texts, saving, the census readers,
@@ -47,7 +47,7 @@ $deploy = if ($modsPath) { Join-Path $modsPath 'ElectionAtlas' } else { $null }
 $hotDir = if ($env:CS2_HOTRELOAD_DIR) { $env:CS2_HOTRELOAD_DIR } else { Join-Path $env:LOCALAPPDATA 'cs2dev\hot' }
 
 $hasLoader = $modsPath -and (Test-Path -LiteralPath (Join-Path $modsPath 'HotReloadLoader\HotReload.Loader.dll'))
-$installLoader = 'Install it with the game closed (see the README of github.com/ngitman/cs2-hot-loader).'
+$installLoader = 'Install it with the game closed (see the README of github.com/ngitman/cimworks).'
 
 if ($Hot) {
     if ($Restart -or $NoBuild -or $NoHotReload -or $SkipUI -or $Watch -or $Flags) { throw '-Hot only rebuilds the hot module; it takes no other switch.' }
