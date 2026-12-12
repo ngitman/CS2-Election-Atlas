@@ -168,8 +168,17 @@ if ($Build) {
     & (Join-Path $PSScriptRoot 'dev.ps1') -NoLaunch -Restart:$Restart
 }
 
-# The deployed DLL has to carry the autotest (a Debug build from this change or later), or the run would only time out.
-$deployed = Join-Path ([Environment]::GetEnvironmentVariable('CSII_LOCALMODSPATH', 'User')) 'ElectionAtlas\ElectionAtlas.dll'
+# The autotest is in the hot module, and the build the game will load has to carry it (a Debug build), or the run would
+# only time out. The module is in the mod's folder (Release, or dev.ps1 -NoHotReload), or else in the hot reloader's.
+$mods = [Environment]::GetEnvironmentVariable('CSII_LOCALMODSPATH', 'User')
+$deployed = Join-Path $mods 'ElectionAtlas\ElectionAtlas.Hot.dll'
+if (-not (Test-Path $deployed)) {
+    $hotDir = if ($env:CS2_HOTRELOAD_DIR) { $env:CS2_HOTRELOAD_DIR } else { Join-Path $env:LOCALAPPDATA 'cs2dev\hot' }
+    $deployed = Join-Path $hotDir 'ElectionAtlas.Hot.dll'
+    if ((Test-Path $deployed) -and -not (Test-Path (Join-Path $mods 'HotReloadLoader\HotReload.Loader.dll'))) {
+        throw "$deployed needs the hot reloader, and Mods\HotReloadLoader isn't installed. Install it, or deploy with tools\dev.ps1 -NoHotReload -NoLaunch."
+    }
+}
 if (Test-Path $deployed) {
     # .NET keeps string literals as UTF-16 at either byte alignment, so look at both.
     $bytes = [IO.File]::ReadAllBytes($deployed)
@@ -178,7 +187,7 @@ if (Test-Path $deployed) {
         throw "The deployed $deployed has no autotest (a Release build, or older than the autotest). Run with -Build."
     }
 } else {
-    Write-Host "Couldn't find the deployed mod at $deployed; launching anyway." -ForegroundColor Yellow
+    Write-Host "Couldn't find ElectionAtlas.Hot.dll in Mods\ElectionAtlas or at $deployed; launching anyway." -ForegroundColor Yellow
 }
 
 $run = Get-Date -Format 'yyyyMMdd-HHmmss'

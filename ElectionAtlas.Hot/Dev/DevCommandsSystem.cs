@@ -238,6 +238,12 @@ namespace ElectionAtlas.Dev
             return $"Government state forced to {parsed}. The next City Hall check (a few seconds) re-applies the gate rules from it.";
         }
 
+        protected override void OnDestroy()
+        {
+            m_Reader?.Dispose();
+            base.OnDestroy();
+        }
+
         // ---------------------------------------------------------------- helpers
 
         private void Run(string name, Func<string> command)

@@ -107,11 +107,11 @@ namespace ElectionAtlas.Systems
             }
 
             var resultNotice = m_Elections.PendingResultNotice;
-            bool opening = m_CityHall.PendingUnlockNotice || resultNotice != ElectionSystem.ResultNotice.None;
+            bool opening = m_CityHall.PendingUnlockNotice || resultNotice != ResultNotice.None;
             m_CityHall.PendingUnlockNotice = false;
-            if (resultNotice != ElectionSystem.ResultNotice.None)
+            if (resultNotice != ResultNotice.None)
             {
-                m_Elections.PendingResultNotice = ElectionSystem.ResultNotice.None;
+                m_Elections.PendingResultNotice = ResultNotice.None;
                 m_ElectionIndex = -1;
                 EndReplay();
                 ClearElectionNotice();
@@ -119,7 +119,7 @@ namespace ElectionAtlas.Systems
                 if (Mod.Settings?.ResultReveal == ResultReveal.ElectionDay)
                 {
                     WatchElectionDay(archive.Count - 1,
-                        resultNotice == ElectionSystem.ResultNotice.Scheduled && Mod.Settings.ElectionDayPace == ElectionDayPace.CityClock);
+                        resultNotice == ResultNotice.Scheduled && Mod.Settings.ElectionDayPace == ElectionDayPace.CityClock);
                     BeginLiveElection();
                 }
                 else ShowElectionNotice(archive.Latest, results: true);

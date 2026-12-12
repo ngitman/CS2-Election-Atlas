@@ -15,8 +15,8 @@ namespace ElectionAtlas.Systems
         private Task<PreparedPrecincts> m_CensusPrecincts;
         private uint? m_PreparedDistrictGeometry;
         private uint? m_CensusDistrictGeometry;
-        private readonly List<(ElectionSnapshot Election, Task<PrecinctSnapshot[]> Results)> m_PrecinctCounts =
-            new List<(ElectionSnapshot, Task<PrecinctSnapshot[]>)>();
+        // Elections whose precincts are still being counted: in the session, so a hot reload doesn't drop them.
+        private List<(ElectionSnapshot Election, Task<PrecinctSnapshot[]> Results)> m_PrecinctCounts => m_Session.PrecinctCounts;
 
         /// <summary>How long a save waits for an election's precincts still being counted. Precincts not ready by then
         /// stay with the election in memory and go into the next save.</summary>
@@ -58,7 +58,7 @@ namespace ElectionAtlas.Systems
         // Take precinct inputs only for the census an election will use: the one ahead of a scheduled election, or the
         // read a due election is waiting for. Other monthly censuses (polls) skip the work.
         private bool RecordPrecinctHomes(int month) => PrecinctsEnabled && !m_DistrictQuery.IsEmptyIgnoreFilter &&
-            (m_PendingElection || ElectionSchedule.IsDue(month + 1, Ledger.NextElectionMonth));
+            (m_Session.PendingElection || ElectionSchedule.IsDue(month + 1, Ledger.NextElectionMonth));
 
         private Task<PreparedPrecincts> PreparePrecincts(GroupTable table, DistrictInfo[] districts)
         {

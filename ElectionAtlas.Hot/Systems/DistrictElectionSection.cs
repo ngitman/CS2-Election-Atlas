@@ -32,6 +32,12 @@ namespace ElectionAtlas.Systems
             m_InfoUISystem.AddMiddleSection(this);
         }
 
+        protected override void OnDestroy()
+        {
+            InfoPanelSections.RemoveMiddle(m_InfoUISystem, this);
+            base.OnDestroy();
+        }
+
         /// <summary>Called when a replay starts or ends: the section's visibility depends on it, and the info panel
         /// only re-reads a section that asks.</summary>
         internal void RefreshForReplay() => RequestUpdate();

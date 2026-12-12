@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ElectionAtlas.Model.Tests",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ElectionAtlas.Lab", "ElectionAtlas.Lab\ElectionAtlas.Lab.csproj", "{5FC3F18F-6BC3-42FF-B6EA-162C294BB3B0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ElectionAtlas.Hot", "ElectionAtlas.Hot\ElectionAtlas.Hot.csproj", "{D9D084EB-F8B2-482F-8CC1-35CED9FAFEFC}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -36,5 +38,9 @@ Global
 		{5FC3F18F-6BC3-42FF-B6EA-162C294BB3B0}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5FC3F18F-6BC3-42FF-B6EA-162C294BB3B0}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5FC3F18F-6BC3-42FF-B6EA-162C294BB3B0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D9D084EB-F8B2-482F-8CC1-35CED9FAFEFC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D9D084EB-F8B2-482F-8CC1-35CED9FAFEFC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D9D084EB-F8B2-482F-8CC1-35CED9FAFEFC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D9D084EB-F8B2-482F-8CC1-35CED9FAFEFC}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
