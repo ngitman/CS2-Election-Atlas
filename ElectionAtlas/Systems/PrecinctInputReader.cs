@@ -37,7 +37,7 @@ namespace ElectionAtlas.Systems
     /// Copies the district outlines, network, zone cells and voter locations for the managed precinct planner.
     /// The copies belong to the census that produced the election's district results.
     /// </summary>
-    internal sealed class PrecinctInputReader
+    public sealed class PrecinctInputReader
     {
         private const float kTurnCos = 0.99619f; // cos 5 degrees: a new polyline point when the curve turns more than this
         private const float kMaxStep = 32f;      // and at least every 32 m

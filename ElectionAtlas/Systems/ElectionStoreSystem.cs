@@ -41,40 +41,70 @@ namespace ElectionAtlas.Systems
         private const int kMaxElections = 100000, kMaxParties = PartyLineupSettings.MaxParties, kMaxDistricts = 100000, kMaxPolls = 1000000;
         private const int kMaxPrecincts = 100000, kMaxPrecinctRings = 100000, kMaxRingCoordinates = 2_000_000;
 
-        private ElectionSystem m_Elections;
+        private Game.City.CityConfigurationSystem m_CityConfiguration;
+        private Unity.Entities.EntityQuery m_DistrictQuery;
+
+        /// <summary>
+        /// The loaded city's election state. ElectionSystem (in the hot module) runs the calendar on it; this system
+        /// saves and restores it. It lives here, in the core, so a hot reload of ElectionSystem keeps the city's data.
+        /// </summary>
+        public ElectionSession Session { get; } = new ElectionSession();
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            m_Elections = World.GetOrCreateSystemManaged<ElectionSystem>();
+            m_CityConfiguration = World.GetOrCreateSystemManaged<Game.City.CityConfigurationSystem>();
+            m_DistrictQuery = EntityManager.CreateEntityQuery(new Unity.Entities.EntityQueryDesc
+            {
+                All = new[] { Unity.Entities.ComponentType.ReadOnly<Game.Areas.District>() },
+                None = new[] { Unity.Entities.ComponentType.ReadOnly<Game.Tools.Temp>(), Unity.Entities.ComponentType.ReadOnly<Game.Common.Deleted>() },
+            });
         }
 
         protected override void OnUpdate()
         {
         }
 
+        /// <summary>A new city or save is loading. Runs before the save's data is read (Deserialize stages it after).</summary>
+        protected override void OnGamePreload(Purpose purpose, GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            Session.ResetForPreload();
+        }
+
+        /// <summary>Which save asset was loaded, to match the staged ledger to it. Here in the core, so a hot module that
+        /// first loads after the city did (the loader's replay of OnGameLoadingComplete) can still restore it.</summary>
+        protected override void OnGameLoaded(Context context)
+        {
+            base.OnGameLoaded(context);
+            if (context.purpose == Purpose.LoadGame) Session.LoadedSource = context.instigatorGuid;
+        }
+
+        /// <summary>The city's districts as entities (not ones being drawn or deleted).</summary>
+        public NativeArray<Entity> DistrictEntities(Allocator allocator) => m_DistrictQuery.ToEntityArray(allocator);
+
         public void SetDefaults(Context context)
         {
-            m_Elections.RestoreFromSave(context, null, 0, null);
+            Session.StageRestore(context, null, 0, null);
         }
 
         public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
         {
             bool citySave = writer.context.purpose == Purpose.SaveGame;
-            bool include = citySave && m_Elections.HasLoadedCity && (Mod.Settings?.SaveElectionData ?? true);
+            bool include = citySave && Session.InGame && (Mod.Settings?.SaveElectionData ?? true);
             writer.Write(ElectionLedger.CurrentVersion);
             writer.Write(include);
             if (!include)
             {
                 if (citySave)
-                    Mod.Log.Info(m_Elections.HasLoadedCity
+                    Mod.Log.Info(Session.InGame
                         ? "Election data not saved (Options > Election Atlas > Saving is off)"
                         : "Election data not saved (no loaded city)");
                 return;
             }
 
             // v3: the district table (see the class summary).
-            using (var districts = m_Elections.DistrictEntities(Allocator.Temp))
+            using (var districts = DistrictEntities(Allocator.Temp))
             {
                 writer.Write(districts.Length);
                 foreach (var district in districts)
@@ -85,10 +115,16 @@ namespace ElectionAtlas.Systems
             }
 
             // v4: the city's party lineup.
-            var lineup = m_Elections.CurrentParties();
+            var lineup = Session.CurrentParties();
             WriteString(writer, PartyLineupSettings.Write(lineup));
 
-            var l = m_Elections.LedgerForSave();
+            var prepare = Session.PrepareForSave;
+            if (prepare != null)
+            {
+                try { prepare(); }
+                catch (Exception e) { Mod.Log.Error(e, "Election data couldn't be brought up to date for this save; saving it as it is"); }
+            }
+            var l = Session.Ledger;
             writer.Write((int)l.State);
             writer.Write(l.UnlockedMonth);
             writer.Write(l.NextElectionMonth);
@@ -154,7 +190,7 @@ namespace ElectionAtlas.Systems
                 }
             }
 
-            Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup.Length} parties; city '{m_Elections.CityName}'");
+            Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup.Length} parties; city '{m_CityConfiguration.cityName}'");
         }
 
         public void Deserialize<TReader>(TReader reader) where TReader : IReader
@@ -162,19 +198,19 @@ namespace ElectionAtlas.Systems
             try
             {
                 var ledger = Read(reader, out int version, out var remap);
-                m_Elections.RestoreFromSave(reader.context, ledger, version, remap);
+                Session.StageRestore(reader.context, ledger, version, remap);
             }
             catch (Exception e)
             {
                 Mod.Log.Error(e, "Election data in this save couldn't be read; the city starts with no election history");
-                m_Elections.RestoreFromSave(reader.context, null, 0, null);
+                Session.StageRestore(reader.context, null, 0, null);
             }
         }
 
 #if DEV_TOOLS
         /// <summary>Dev builds: the save reader on its own, without staging the result for a load (the autotest's in-memory
         /// round trip, Dev/SaveRoundTrip). Null when the data wasn't included.</summary>
-        internal static ElectionLedger DevRead<TReader>(TReader reader) where TReader : IReader => Read(reader, out _, out _);
+        public static ElectionLedger DevRead<TReader>(TReader reader) where TReader : IReader => Read(reader, out _, out _);
 #endif
 
         /// <param name="remap">v3+: the saved ids mapped to the loaded districts, already applied to the ledger.

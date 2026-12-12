@@ -20,7 +20,38 @@ namespace ElectionAtlas
         /// so they log only load and save summaries, elections, government changes, warnings and errors.
         /// </summary>
         [System.Diagnostics.Conditional("DEV_TOOLS")]
-        internal static void DevLog(string message) => Log.Info(message);
+        public static void DevLog(string message) => Log.Info(message);
+
+        // The systems, UI and dev tools are in ElectionAtlas.Hot.dll, a second mod assembly with its own IMod. In Release
+        // the game loads both from Mods\ElectionAtlas, one after the other in no fixed order (ModManager.InitializeMods
+        // walks its mods in asset database order). In development the hot reloader loads the hot module, always after
+        // this one, and again on every rebuild. Either way it registers its systems through WhenLoaded.
+        private static UpdateSystem s_UpdateSystem;
+        private static readonly System.Collections.Generic.List<System.Action<UpdateSystem>> s_WhenLoaded =
+            new System.Collections.Generic.List<System.Action<UpdateSystem>>();
+
+        /// <summary>
+        /// Runs <paramref name="register"/> once this mod has loaded (its settings are read and its saved system is
+        /// registered): at once if it has, or right after its OnLoad if not. Exceptions reach the caller when it runs
+        /// at once, which is what the hot reloader's rollback needs.
+        /// </summary>
+        public static void WhenLoaded(System.Action<UpdateSystem> register)
+        {
+            if (register == null) throw new System.ArgumentNullException(nameof(register));
+            if (s_UpdateSystem != null) register(s_UpdateSystem);
+            else s_WhenLoaded.Add(register);
+        }
+
+        private static void RunWhenLoaded()
+        {
+            var waiting = s_WhenLoaded.ToArray();
+            s_WhenLoaded.Clear();
+            foreach (var register in waiting)
+            {
+                try { register(s_UpdateSystem); }
+                catch (System.Exception e) { Log.Error(e, $"{register.Method.DeclaringType?.Assembly.GetName().Name} couldn't register its systems"); }
+            }
+        }
 
         public void OnLoad(UpdateSystem updateSystem)
         {
@@ -34,26 +65,13 @@ namespace ElectionAtlas
             GameManager.instance.localizationManager.AddSource("en-US", new LocaleEN(Settings));
             AssetDatabase.global.LoadSettings(Id, Settings, new Setting(this));
 
-            // The City Hall gate runs in the UI phase so it reacts while paused; it only counts chunks every
-            // 32 frames. The election calendar runs with the simulation (no month ticks while paused).
-            updateSystem.UpdateAt<CityHallSystem>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateAt<ElectionSystem>(SystemUpdatePhase.GameSimulation);
             // Always registered; the "Save election data" setting decides at save time whether the data is written.
+            // It owns the city's ElectionSession, which the hot module's ElectionSystem runs the calendar on.
             updateSystem.UpdateAt<ElectionStoreSystem>(SystemUpdatePhase.GameSimulation);
-            updateSystem.UpdateAt<ElectionsUISystem>(SystemUpdatePhase.UIUpdate);
-            // "Election" section in the game's own info panel when a district is selected in the city, and "Precinct"
-            // when anything is selected while the map shows precincts.
-            updateSystem.UpdateAt<DistrictElectionSection>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateAt<PrecinctElectionSection>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateBefore<PrecinctPickSystem, Game.UI.InGame.SelectedInfoUISystem>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateAfter<KeepCameraSystem, Game.UI.InGame.SelectedInfoUISystem>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateAt<ElectionMapSystem>(SystemUpdatePhase.UIUpdate);
 
 #if DEV_TOOLS
             // Developer tools: never in Release builds (DEV_TOOLS is off there, and publishing refuses a build with it).
             Log.Info("Developer tools are compiled in (DEV_TOOLS)");
-            updateSystem.UpdateAt<Dev.DevCommandsSystem>(SystemUpdatePhase.UIUpdate);
-            updateSystem.UpdateAt<Diagnostics.SpikeLoggerSystem>(SystemUpdatePhase.GameSimulation);
             if (Settings.SaveProbe)
             {
                 updateSystem.UpdateAt<Diagnostics.SpikeSaveProbeSystem>(SystemUpdatePhase.GameSimulation);
@@ -61,12 +79,16 @@ namespace ElectionAtlas
             }
 #endif
 
+            s_UpdateSystem = updateSystem;
+            RunWhenLoaded();
             Log.Info($"{Id} loaded");
         }
 
         public void OnDispose()
         {
             DevLog($"{Id} disposing");
+            s_UpdateSystem = null;
+            s_WhenLoaded.Clear();
             if (Settings != null)
             {
                 Settings.UnregisterInOptionsUI();

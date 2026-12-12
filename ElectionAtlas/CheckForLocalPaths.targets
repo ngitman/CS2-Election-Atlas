@@ -1,0 +1,51 @@
+<!-- Shared by ElectionAtlas.csproj and ElectionAtlas.Hot.csproj: every Release payload file is checked for build-machine paths. -->
+<Project>
+	<!--
+		Fails when any file holds a path from the build machine: the user profile (with \, \\ or / separators, in
+		ASCII or UTF-16) or the repository folder. Run on every Release payload and again before publishing.
+	-->
+	<UsingTask TaskName="CheckForLocalPaths" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+			<Paths ParameterType="System.String[]" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				var needles = new System.Collections.Generic.List<(string Text, byte[] Bytes)>();
+				foreach (var path in Paths)
+				{
+					string trimmed = path.TrimEnd('\\', '/');
+					if (trimmed.Length < 4) continue;
+					foreach (var form in new[] { trimmed, trimmed.Replace("\\", "\\\\"), trimmed.Replace('\\', '/') })
+					{
+						needles.Add((form, System.Text.Encoding.UTF8.GetBytes(form)));
+						needles.Add((form + " (UTF-16)", System.Text.Encoding.Unicode.GetBytes(form)));
+					}
+				}
+				foreach (var item in Files)
+				{
+					var bytes = System.IO.File.ReadAllBytes(item.ItemSpec);
+					foreach (var needle in needles)
+					{
+						for (int i = 0; i + needle.Bytes.Length <= bytes.Length; i++)
+						{
+							int j = 0;
+							while (j < needle.Bytes.Length && char.ToLowerInvariant((char)bytes[i + j]) == char.ToLowerInvariant((char)needle.Bytes[j])) j++;
+							if (j == needle.Bytes.Length)
+							{
+								Log.LogError("{0} contains a path from this computer ({1}) at byte {2}.", item.ItemSpec, needle.Text, i);
+								break;
+							}
+						}
+					}
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<ItemGroup>
+		<LocalBuildPath Include="$(USERPROFILE)" />
+		<LocalBuildPath Include="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)\..'))" />
+	</ItemGroup>
+
+</Project>

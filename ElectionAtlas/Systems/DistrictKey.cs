@@ -7,7 +7,7 @@ namespace ElectionAtlas.Systems
     /// so results survive in the model (which knows nothing about entities) and can be matched back to the map.
     /// The only place that packs or unpacks them.
     /// </summary>
-    internal static class DistrictKey
+    public static class DistrictKey
     {
         public static long Of(Entity district) => ((long)district.Version << 32) | (uint)district.Index;
 

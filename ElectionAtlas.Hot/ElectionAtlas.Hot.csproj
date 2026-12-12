@@ -1,0 +1,117 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!--
+		The hot module: Election Atlas's systems and UI, everything that can be rebuilt while the game runs.
+		ElectionAtlas.csproj (the core) keeps what must never reload: the mod's settings and localization, the system
+		saved with the city (ElectionStoreSystem), the city's election state (ElectionSession) and the Burst census
+		readers. This project references the core; the core never references it.
+
+		Debug: the DLL goes only to the hot reloader's folder (%LOCALAPPDATA%\cs2dev\hot, or CS2_HOTRELOAD_DIR), which
+		the HotReloadLoader mod watches (github.com/ngitman/cs2-hot-loader). It must never also sit in Mods\ElectionAtlas
+		or anywhere under the game's user-data folder: the game loads any mod DLL in there at startup.
+		  tools\dev.ps1 -Hot            rebuild only this DLL; the running game swaps it in
+		  -p:HotReload=false            Debug without the loader: deploy into Mods\ElectionAtlas like Release
+		Release: the DLL ships in Mods\ElectionAtlas next to ElectionAtlas.dll; the game loads both, no loader involved.
+
+		No component types, ISystem, or serialized systems here (saves store a system's assembly-qualified name), and
+		no Burst jobs: the toolchain's post processor and Burst library cover the core only, so jobs stay there.
+		Anything this module uses from the core must be public: the loader renames each reload (ElectionAtlas.Hot.hotN),
+		so InternalsVisibleTo would not match it.
+	-->
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<TargetFramework>net48</TargetFramework>
+		<LangVersion>9</LangVersion>
+		<Configurations>Debug;Release</Configurations>
+		<RootNamespace>ElectionAtlas</RootNamespace>
+		<AssemblyName>ElectionAtlas.Hot</AssemblyName>
+
+		<CSIIToolPath>$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))</CSIIToolPath>
+		<HasModToolchain Condition="'$(CSIIToolPath)' != '' And Exists('$(CSIIToolPath)\Mod.props')">true</HasModToolchain>
+
+		<!-- As in the core: developer tools only in Debug, unless built with -p:DevTools=true. -->
+		<DevTools Condition="'$(DevTools)' == '' And '$(Configuration)' == 'Debug'">true</DevTools>
+		<DefineConstants Condition="'$(DevTools)' == 'true'">$(DefineConstants);DEV_TOOLS</DefineConstants>
+
+		<!-- Debug goes to the hot reloader unless -p:HotReload=false. -->
+		<HotReload Condition="'$(HotReload)' == '' And '$(Configuration)' == 'Debug'">true</HotReload>
+		<HotDir Condition="'$(HotDir)' == ''">$(CS2_HOTRELOAD_DIR)</HotDir>
+		<HotDir Condition="'$(HotDir)' == ''">$(LOCALAPPDATA)\cs2dev\hot</HotDir>
+	</PropertyGroup>
+
+	<!--
+		With the toolchain: only Mod.props (the game's references and the Entities source generators). Not Mod.targets:
+		its post processor and deploy belong to the core, which deploys Mods\ElectionAtlas; this DLL is copied below.
+	-->
+	<Import Project="$(CSIIToolPath)\Mod.props" Condition="'$(HasModToolchain)' == 'true'" />
+
+	<!-- Without the toolchain: compile-only against the game's DLLs, as in the core (its Local.props applies here too). -->
+	<Import Project="..\ElectionAtlas\Local.props" Condition="'$(HasModToolchain)' != 'true' And Exists('..\ElectionAtlas\Local.props')" />
+	<PropertyGroup Condition="'$(HasModToolchain)' != 'true'">
+		<GameManagedPath Condition="'$(GameManagedPath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Cities Skylines II\Cities2_Data\Managed</GameManagedPath>
+		<FrameworkPathOverride>$(GameManagedPath)</FrameworkPathOverride>
+		<DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+		<AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+		<AssemblySearchPaths>$(GameManagedPath);$(AssemblySearchPaths)</AssemblySearchPaths>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(HasModToolchain)' != 'true'">
+		<Reference Include="mscorlib"><Private>false</Private></Reference>
+		<Reference Include="netstandard"><Private>false</Private></Reference>
+		<Reference Include="System"><Private>false</Private></Reference>
+		<Reference Include="System.Core"><Private>false</Private></Reference>
+	</ItemGroup>
+
+	<ItemGroup>
+		<Reference Include="Game"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Core"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Logging"><Private>false</Private></Reference>
+		<Reference Include="Colossal.IO.AssetDatabase"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Localization"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
+		<Reference Include="Colossal.UI"><Private>false</Private></Reference>
+		<Reference Include="Colossal.UI.Binding"><Private>false</Private></Reference>
+		<Reference Include="UnityEngine.CoreModule"><Private>false</Private></Reference>
+		<Reference Include="Unity.Burst"><Private>false</Private></Reference>
+		<Reference Include="Unity.Collections"><Private>false</Private></Reference>
+		<Reference Include="Unity.Entities"><Private>false</Private></Reference>
+		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
+		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
+	</ItemGroup>
+
+	<!--
+		The core builds and deploys first (its build refuses while the game runs). To rebuild only this module with the
+		game running, build with -p:BuildProjectReferences=false, as tools\dev.ps1 -Hot does.
+	-->
+	<ItemGroup>
+		<ProjectReference Include="..\ElectionAtlas\ElectionAtlas.csproj"><Private>false</Private></ProjectReference>
+		<ProjectReference Include="..\ElectionAtlas.Model\ElectionAtlas.Model.csproj"><Private>false</Private></ProjectReference>
+	</ItemGroup>
+
+	<Import Project="..\ElectionAtlas\CheckForLocalPaths.targets" />
+
+	<PropertyGroup Condition="'$(HasModToolchain)' == 'true'">
+		<UserDataFullPath Condition="'$(UserDataPath)' != ''">$([System.IO.Path]::GetFullPath('$(UserDataPath)').TrimEnd('\'))\</UserDataFullPath>
+		<HotFullPath>$([System.IO.Path]::GetFullPath('$(HotDir)').TrimEnd('\'))\</HotFullPath>
+		<HotInsideUserData Condition="'$(UserDataFullPath)' != ''">$(HotFullPath.ToUpperInvariant().StartsWith('$(UserDataFullPath.ToUpperInvariant())'))</HotInsideUserData>
+		<ModDeployDir>$(LocalModsPath)\ElectionAtlas</ModDeployDir>
+	</PropertyGroup>
+
+	<!-- Debug with the hot reloader: PDB first, then the DLL, so the loader (which waits for the DLL to settle) reads a matching pair. -->
+	<Target Name="DeployHotModule" AfterTargets="Build" Condition="'$(HasModToolchain)' == 'true' And '$(HotReload)' == 'true'">
+		<Error Condition="'$(HotInsideUserData)' == 'True'" Text="The hot folder $(HotFullPath) is inside the game's user-data folder, where the game would load ElectionAtlas.Hot.dll by itself. Point CS2_HOTRELOAD_DIR elsewhere, or unset it." />
+		<Error Condition="Exists('$(ModDeployDir)\$(TargetFileName)')" Text="$(ModDeployDir) holds $(TargetFileName) from a Release (or -p:HotReload=false) deploy, so the game would load it next to the hot reloader's copy. Rebuild the whole Debug mod with the game closed (tools\dev.ps1), which clears that folder." />
+		<Copy SourceFiles="$(OutDir)$(TargetName).pdb" DestinationFolder="$(HotDir)" Condition="Exists('$(OutDir)$(TargetName).pdb')" />
+		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
+		<Message Importance="high" Text="Hot module $(TargetFileName) -> $(HotDir)" />
+	</Target>
+
+	<!--
+		Release (and Debug with -p:HotReload=false): into the core's deployed folder, beside ElectionAtlas.dll, without
+		symbols. The core's DeployWIP deletes that folder first, so this runs after the core has deployed.
+	-->
+	<Target Name="DeployIntoModFolder" AfterTargets="Build" Condition="'$(HasModToolchain)' == 'true' And '$(HotReload)' != 'true'">
+		<Error Condition="!Exists('$(ModDeployDir)\ElectionAtlas.dll')" Text="$(ModDeployDir) has no ElectionAtlas.dll. Build the core first (build this project without -p:BuildProjectReferences=false)." />
+		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModDeployDir)" />
+		<Message Importance="high" Text="$(TargetFileName) -> $(ModDeployDir)" />
+		<CheckForLocalPaths Condition="'$(Configuration)' == 'Release'" Files="$(ModDeployDir)\$(TargetFileName)" Paths="@(LocalBuildPath)" />
+	</Target>
+</Project>

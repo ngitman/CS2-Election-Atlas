@@ -66,13 +66,13 @@ namespace ElectionAtlas
         [SettingsUIHidden]
         public string CustomPartyLineup { get; set; }
 
-        internal static readonly Party[] TwoPartyPreset = SampleParties.Two();
-        internal static readonly Party[] FourPartyPreset = SampleParties.Four();
+        public static readonly Party[] TwoPartyPreset = SampleParties.Two();
+        public static readonly Party[] FourPartyPreset = SampleParties.Four();
         private string m_ReadPartyLineup;
         private Party[] m_DefaultParties;
 
         /// <summary>The default lineup for new cities: the saved one, or two parties when none is saved.</summary>
-        internal Party[] DefaultParties()
+        public Party[] DefaultParties()
         {
             if (!string.Equals(CustomPartyLineup, m_ReadPartyLineup, StringComparison.Ordinal))
             {
@@ -87,7 +87,7 @@ namespace ElectionAtlas
             return m_DefaultParties ?? TwoPartyPreset;
         }
 
-        internal void SaveDefaultParties(Party[] parties)
+        public void SaveDefaultParties(Party[] parties)
         {
             string previous = CustomPartyLineup;
             CustomPartyLineup = PartyLineupSettings.Write(parties);

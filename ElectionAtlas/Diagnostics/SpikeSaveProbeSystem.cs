@@ -13,13 +13,16 @@ namespace ElectionAtlas.Diagnostics
     {
         private const int kVersion = 1;
 
+        // The spike log SpikeLoggerSystem (in the hot module) also writes to.
+        private static readonly Colossal.Logging.ILog Log = Colossal.Logging.LogManager.GetLogger("ElectionAtlas.Spikes").SetShowsErrorsInUI(false);
+
         private int m_Counter;
         private bool m_Deserialized;
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            SpikeLoggerSystem.Log.Info("[spike 3] save probe created");
+            Log.Info("[spike 3] save probe created");
         }
 
         protected override void OnUpdate()
@@ -30,7 +33,7 @@ namespace ElectionAtlas.Diagnostics
         {
             base.OnGameLoadingComplete(purpose, mode);
             if (mode == GameMode.Game)
-                SpikeLoggerSystem.Log.Info($"[spike 3] after load: counter={m_Counter} deserialized={m_Deserialized} (purpose={purpose})");
+                Log.Info($"[spike 3] after load: counter={m_Counter} deserialized={m_Deserialized} (purpose={purpose})");
         }
 
         public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
@@ -38,7 +41,7 @@ namespace ElectionAtlas.Diagnostics
             m_Counter++;
             writer.Write(kVersion);
             writer.Write(m_Counter);
-            SpikeLoggerSystem.Log.Info($"[spike 3] Serialize called: wrote counter={m_Counter}");
+            Log.Info($"[spike 3] Serialize called: wrote counter={m_Counter}");
         }
 
         public void Deserialize<TReader>(TReader reader) where TReader : IReader
@@ -47,14 +50,14 @@ namespace ElectionAtlas.Diagnostics
             reader.Read(out int counter);
             m_Counter = counter;
             m_Deserialized = true;
-            SpikeLoggerSystem.Log.Info($"[spike 3] Deserialize called: version={version} counter={counter}");
+            Log.Info($"[spike 3] Deserialize called: version={version} counter={counter}");
         }
 
         public void SetDefaults(Context context)
         {
             m_Counter = 0;
             m_Deserialized = false;
-            SpikeLoggerSystem.Log.Info("[spike 3] SetDefaults called (new city, or a save without probe data)");
+            Log.Info("[spike 3] SetDefaults called (new city, or a save without probe data)");
         }
     }
 }

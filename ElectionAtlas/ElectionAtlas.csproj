@@ -97,7 +97,7 @@
 		<Exec Command="powershell -NoProfile -Command &quot;if (Get-Process -Name Cities2 -ErrorAction SilentlyContinue) { exit 3 }&quot;" IgnoreExitCode="true" StandardOutputImportance="low">
 			<Output TaskParameter="ExitCode" PropertyName="GameRunningCode" />
 		</Exec>
-		<Error Condition="'$(GameRunningCode)' == '3'" Text="Cities: Skylines II is running and holds the mod's files, so deploying would leave the mod folder half-deleted. Close the game (or use tools\dev.ps1 -Restart) and build again." />
+		<Error Condition="'$(GameRunningCode)' == '3'" Text="Cities: Skylines II is running and holds the mod's files, so deploying would leave the mod folder half-deleted. Close the game (or use tools\dev.ps1 -Restart) and build again. To rebuild only the hot module while the game runs: tools\dev.ps1 -Hot." />
 	</Target>
 
 	<Target Name="RunModPostProcessor" AfterTargets="ModPostProcessorConfig" BeforeTargets="DeployWIP" Condition="'$(HasModToolchain)' == 'true' And '$(NeedBuild)' == 'true'">
@@ -170,48 +170,7 @@
 		<SetMachOInstallName File="$(OutDir)$(TargetName)_mac_x86_64.bundle" InstallName="@rpath/$(TargetName)_mac_x86_64.bundle" />
 	</Target>
 
-	<!--
-		Fails when any file holds a path from the build machine: the user profile (with \, \\ or / separators, in
-		ASCII or UTF-16) or the repository folder. Run on every Release payload and again before publishing.
-	-->
-	<UsingTask TaskName="CheckForLocalPaths" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-		<ParameterGroup>
-			<Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-			<Paths ParameterType="System.String[]" Required="true" />
-		</ParameterGroup>
-		<Task>
-			<Code Type="Fragment" Language="cs"><![CDATA[
-				var needles = new System.Collections.Generic.List<(string Text, byte[] Bytes)>();
-				foreach (var path in Paths)
-				{
-					string trimmed = path.TrimEnd('\\', '/');
-					if (trimmed.Length < 4) continue;
-					foreach (var form in new[] { trimmed, trimmed.Replace("\\", "\\\\"), trimmed.Replace('\\', '/') })
-					{
-						needles.Add((form, System.Text.Encoding.UTF8.GetBytes(form)));
-						needles.Add((form + " (UTF-16)", System.Text.Encoding.Unicode.GetBytes(form)));
-					}
-				}
-				foreach (var item in Files)
-				{
-					var bytes = System.IO.File.ReadAllBytes(item.ItemSpec);
-					foreach (var needle in needles)
-					{
-						for (int i = 0; i + needle.Bytes.Length <= bytes.Length; i++)
-						{
-							int j = 0;
-							while (j < needle.Bytes.Length && char.ToLowerInvariant((char)bytes[i + j]) == char.ToLowerInvariant((char)needle.Bytes[j])) j++;
-							if (j == needle.Bytes.Length)
-							{
-								Log.LogError("{0} contains a path from this computer ({1}) at byte {2}.", item.ItemSpec, needle.Text, i);
-								break;
-							}
-						}
-					}
-				}
-			]]></Code>
-		</Task>
-	</UsingTask>
+	<Import Project="CheckForLocalPaths.targets" />
 
 	<!--
 		The toolchain's DeployWIP target deletes Mods\ElectionAtlas and copies in the C# output, which would
@@ -234,11 +193,6 @@
 		<CheckForLocalPaths Files="@(DeployedPayload)" Paths="@(LocalBuildPath)" />
 	</Target>
 
-	<ItemGroup>
-		<LocalBuildPath Include="$(USERPROFILE)" />
-		<LocalBuildPath Include="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))" />
-	</ItemGroup>
-
 	<!--
 		Publishing (Properties\PublishProfiles; the Paradox Mods listing already exists, so a release is a new version):
 		  dotnet publish ElectionAtlas\ElectionAtlas.csproj -c Release -p:PublishProfile=PublishNewVersion
@@ -257,7 +211,7 @@
 		<Error Condition="'$(Configuration)' != 'Release' Or '$(DevTools)' == 'true'" Text="Publish a Release build without developer tools." />
 		<Error Condition="'$(ContentFullPath)' == ''" Text="Build the Release mod before publishing." />
 		<ItemGroup>
-			<ReleasePayload Include="$(ContentFullPath)\ElectionAtlas.dll;$(ContentFullPath)\ElectionAtlas.Model.dll;$(ContentFullPath)\ElectionAtlas_win_x86_64.dll;$(ContentFullPath)\ElectionAtlas_mac_x86_64.bundle;$(ContentFullPath)\ElectionAtlas_linux_x86_64.so;$(ContentFullPath)\ElectionAtlas.mjs;$(ContentFullPath)\ElectionAtlas.css;$(ContentFullPath)\LICENSE" />
+			<ReleasePayload Include="$(ContentFullPath)\ElectionAtlas.dll;$(ContentFullPath)\ElectionAtlas.Hot.dll;$(ContentFullPath)\ElectionAtlas.Model.dll;$(ContentFullPath)\ElectionAtlas_win_x86_64.dll;$(ContentFullPath)\ElectionAtlas_mac_x86_64.bundle;$(ContentFullPath)\ElectionAtlas_linux_x86_64.so;$(ContentFullPath)\ElectionAtlas.mjs;$(ContentFullPath)\ElectionAtlas.css;$(ContentFullPath)\LICENSE" />
 			<ExtraReleasePayload Include="$(ContentFullPath)\**\*" Exclude="@(ReleasePayload)" />
 		</ItemGroup>
 		<Error Condition="!Exists('%(ReleasePayload.Identity)')" Text="The Release payload is missing %(ReleasePayload.Filename)%(ReleasePayload.Extension)." />
