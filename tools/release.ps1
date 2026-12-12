@@ -13,7 +13,7 @@
      Preflight: on main, up to date with origin, nothing changed except PublishConfiguration.xml, the game closed.
      Checks: model tests, UI typecheck, Debug and Release compile-only builds. Then the Release build with the toolchain,
      staged in dist\paradox-<version> (never the game's Mods folder, so a subscribed copy or a local test build stays as
-     it is), the payload check, a DEV_TOOLS check on the built DLL, and dist\ElectionAtlas-<version>.zip with its .sha256.
+     it is), the payload check, a DEV_TOOLS check on both built DLLs, and dist\ElectionAtlas-<version>.zip with its .sha256.
 
      -Publish  uploads the staged folder as a new version of the Paradox Mods listing, under your Paradox account. It shows
                what will go up and uploads only after you type the version number. When dist\paradox-<version> already holds
@@ -42,6 +42,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $project = Join-Path $repo 'ElectionAtlas\ElectionAtlas.csproj'
+# Builds the core above first, then adds ElectionAtlas.Hot.dll to the same mod folder.
+$hotProject = Join-Path $repo 'ElectionAtlas.Hot\ElectionAtlas.Hot.csproj'
 $configRel = 'ElectionAtlas/Properties/PublishConfiguration.xml'
 $configPath = Join-Path $repo $configRel
 $uiDir = Join-Path $repo 'ElectionAtlas\UI'
@@ -250,22 +252,24 @@ if ($reuse) {
     if ($managedPath) { $compileArgs += "-p:GameManagedPath=$managedPath" }
     foreach ($configuration in 'Debug', 'Release') {
         Write-Note "$configuration compile-only build"
-        Invoke-Native "$configuration compile-only build" { dotnet build $project -c $configuration @compileArgs }
+        Invoke-Native "$configuration compile-only build" { dotnet build $hotProject -c $configuration @compileArgs }
     }
 
     Write-Step "Release build into $stage"
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Invoke-Native 'Release build' { dotnet build $project -c Release -nologo -v m "-flp:LogFile=$stage\build.log;Verbosity=normal" @stageProps }
+    Invoke-Native 'Release build' { dotnet build $hotProject -c Release -nologo -v m "-flp:LogFile=$stage\build.log;Verbosity=normal" @stageProps }
     Invoke-Native 'Payload check' { dotnet msbuild $project -t:ValidateStagedRelease -p:Configuration=Release -nologo -v:m @stageProps }
 
-    $dll = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $content 'ElectionAtlas.dll')))
-    $devTypes = @('DevCommandsSystem', 'SpikeLoggerSystem', 'ElectionAtlas.Diagnostics') | Where-Object { $dll.Contains($_) }
-    if ($devTypes) { throw "DEV_TOOLS is compiled into the Release DLL ($($devTypes -join ', ')). Build without -p:DevTools=true." }
+    foreach ($name in 'ElectionAtlas.dll', 'ElectionAtlas.Hot.dll') {
+        $dll = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $content $name)))
+        $devTypes = @('DevCommandsSystem', 'SpikeLoggerSystem', 'SpikeSaveProbeSystem', 'ElectionAtlas.Diagnostics') | Where-Object { $dll.Contains($_) }
+        if ($devTypes) { throw "DEV_TOOLS is compiled into the Release $name ($($devTypes -join ', ')). Build without -p:DevTools=true." }
+    }
     if (-not (Select-String -LiteralPath (Join-Path $content 'ElectionAtlas.mjs') -SimpleMatch "Version: $releaseVersion" -Quiet)) {
         throw "The UI bundle's header doesn't say version $releaseVersion."
     }
-    Write-Note 'No developer tools in ElectionAtlas.dll; the UI bundle carries the version.'
+    Write-Note 'No developer tools in ElectionAtlas.dll or ElectionAtlas.Hot.dll; the UI bundle carries the version.'
 
     # A record of what was built and uploaded, as for earlier releases.
     $propsDir = Join-Path $stage 'Properties'

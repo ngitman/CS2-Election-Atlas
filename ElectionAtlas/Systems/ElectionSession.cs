@@ -5,6 +5,7 @@ using Colossal;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
 using ElectionAtlas.Model.Precincts;
+using Game;
 
 namespace ElectionAtlas.Systems
 {
@@ -35,11 +36,20 @@ namespace ElectionAtlas.Systems
         }
 
         public ElectionLedger Ledger { get; set; } = new ElectionLedger();
-        public StagedRestore Restore { get; set; }
+        private StagedRestore m_Staged;
         public Hash128 LoadedSource { get; set; }
-        public bool InGame { get; set; }
-        /// <summary>Set once a load has completed, cleared on preload: a hot reload's replayed load is not a new city.</summary>
-        public bool LoadComplete { get; set; }
+        /// <summary>Whether a city is open. Kept by the core, so saving works with no hot module loaded.</summary>
+        public bool InGame { get; private set; }
+        private bool m_LoadComplete;
+
+        /// <summary>The ledger data <see cref="CompleteLoad"/> took from the loaded save; null when it had none.</summary>
+        public StagedRestore Restored { get; private set; }
+
+        /// <summary>
+        /// Set by ElectionSystem once it has taken in the current load, cleared on preload: when a hot reload replays the
+        /// load for the city that's already open, the new build carries on instead of treating it as a new city.
+        /// </summary>
+        public bool LoadHandled { get; set; }
         public string LoadedSaveName { get; set; }
 
         /// <summary>Bumped whenever something the panel shows changes, so the UI only rebuilds then.</summary>
@@ -82,9 +92,31 @@ namespace ElectionAtlas.Systems
         /// </summary>
         public void StageRestore(Context context, ElectionLedger ledger, int format, DistrictRemap districts)
         {
-            Restore = ledger != null && context.purpose == Purpose.LoadGame
+            m_Staged = ledger != null && context.purpose == Purpose.LoadGame
                 ? new StagedRestore { Source = context.instigatorGuid, Ledger = ledger, Format = format, Districts = districts }
                 : null;
+        }
+
+        /// <summary>
+        /// The game finished loading: adopts the staged ledger if it belongs to the save that was loaded. The store system
+        /// and ElectionSystem both call this, since the order they hear about a load isn't guaranteed; the first call counts.
+        /// </summary>
+        public void CompleteLoad(Purpose purpose, GameMode mode)
+        {
+            if (m_LoadComplete) return;
+            m_LoadComplete = true;
+            InGame = mode == GameMode.Game;
+            var staged = m_Staged;
+            m_Staged = null;
+            if (staged == null) return;
+            if (InGame && purpose == Purpose.LoadGame && LoadedSource != Hash128.Empty && staged.Source == LoadedSource)
+            {
+                Restored = staged;
+                Ledger = staged.Ledger;
+                DataVersion++;
+            }
+            else
+                Mod.Log.Warn($"Election data for save asset {staged.Source} was ignored while loading {LoadedSource} ({purpose})");
         }
 
         /// <summary>
@@ -97,8 +129,10 @@ namespace ElectionAtlas.Systems
         public void ResetForPreload()
         {
             InGame = false;
-            LoadComplete = false;
-            Restore = null;
+            m_LoadComplete = false;
+            LoadHandled = false;
+            m_Staged = null;
+            Restored = null;
             LoadedSource = Hash128.Empty;
             LoadedSaveName = null;
             Ledger = new ElectionLedger();

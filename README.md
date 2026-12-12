@@ -114,10 +114,11 @@ To report a bug, open an issue on [GitHub](https://github.com/ngitman/CS2-Electi
 ## Source layout
 
 ```
-ElectionAtlas/                 the mod (.NET Framework 4.8, references the game)
+ElectionAtlas/                 the mod's core (.NET Framework 4.8, references the game)
   Mod.cs, Setting.cs, LocaleEN.cs   entry point, options, English strings
-  Systems/                     ECS systems: census, calendar, saving, panel bindings, map overlay
+  Systems/                     the Burst census readers, saving, and the open city's election state
   UI/                          TypeScript/React panel, built with webpack
+ElectionAtlas.Hot/             the mod's systems: calendar, panel bindings, map overlay (reloadable in game)
 ElectionAtlas.Model/           the election model (.NET Standard 2.0, no game references)
 ElectionAtlas.Model.Tests/     xUnit tests for the model, including replays of exported cities
 ElectionAtlas.Lab/             console tool that runs the model on exported cities without the game
@@ -127,21 +128,23 @@ Where the main concepts live:
 
 | Concept | Code |
 | --- | --- |
-| Census (Burst household read) | `ElectionAtlas/Systems/VoterReader.cs`, scheduled by `ElectionSystem.cs` |
+| Census (Burst household read) | `ElectionAtlas/Systems/VoterReader.cs`, scheduled by `ElectionAtlas.Hot/Systems/ElectionSystem.cs` |
 | Voter groups | `ElectionAtlas.Model/GroupKey.cs`, `GroupTable.cs`, `VoterGroup.cs` |
 | Lean, vote and turnout | `LeanModel.cs`, `VoteModel.cs`, `TurnoutModel.cs`, `ModelConfig.cs` |
 | Elections and polls | `ElectionModel.cs`, results frozen in `ElectionSnapshot.cs`, kept in `ElectionLedger.cs` |
-| City Hall and government state | `GovernmentGate.cs`, `GovernmentCondition.cs`, `ElectionAtlas/Systems/CityHallSystem.cs` |
+| City Hall and government state | `GovernmentGate.cs`, `GovernmentCondition.cs`, `ElectionAtlas.Hot/Systems/CityHallSystem.cs` |
 | Election Day | `ElectionDay.cs`, `ElectionNight.cs`, `ElectionNightPlayback.cs`; UI in `ElectionsUISystem.Replay.cs` |
-| Saving | `ElectionAtlas/Systems/ElectionStoreSystem.cs` |
-| Map overlay | `ElectionAtlas/Systems/ElectionMapSystem.cs` |
+| Saving and the open city's state | `ElectionAtlas/Systems/ElectionStoreSystem.cs`, `ElectionSession.cs` |
+| Map overlay | `ElectionAtlas.Hot/Systems/ElectionMapSystem.cs` |
 | Precinct planning and returns | `ElectionAtlas.Model/Precincts/` |
 
-Code under `ElectionAtlas/Dev/` and `ElectionAtlas/Diagnostics/` is compiled only into Debug builds.
+Code in the `Dev/` and `Diagnostics/` folders is compiled only into Debug builds.
 
 **Building from source:** install the modding toolchain from the game's **Options → Modding**, then run `dotnet build ElectionAtlas.sln`. The model tests (`dotnet test ElectionAtlas.Model.Tests`) don't need the game.
 
 - **Setup on Windows:** `winget configure .config\configuration.winget` installs or updates Git, the GitHub CLI, the .NET 8 SDK and Node.js 24 (the version in `ElectionAtlas/UI/.nvmrc`, which CI uses too). `tools\doctor.ps1` checks the rest and changes nothing: the modding toolchain, the publisher, and whether the game loads your Paradox Mods subscription or a local build. `tools\dev.ps1` and `tools\release.ps1` run the checks they need and stop on anything that must be fixed.
+
+- **Hot reload (optional):** with [cs2-hot-loader](https://github.com/ngitman/cs2-hot-loader) installed, `tools\dev.ps1 -Hot` rebuilds `ElectionAtlas.Hot` and the running game swaps it in. Changes to `ElectionAtlas` or `ElectionAtlas.Model` still need a restart. Without the loader, Debug builds work as usual, and players never need it.
 
 - **CI:** every pull request and every push to `main` runs the model tests, builds the Lab, and typechecks and bundles the UI (`.github/workflows/ci.yml`). The mod itself isn't built there: it compiles against the game's own files, which never leave your machine.
 - **Releases** are built locally with `tools\release.ps1`. `-Version 1.0.5` sets the version and drafts the changelog from the pull requests merged since the last release. A plain run checks everything and stages the Release build in `dist\paradox-<version>`, outside the game's Mods folder. It also writes `dist\ElectionAtlas-<version>.zip` and its SHA-256. `-Publish` uploads that build to Paradox Mods after you type the version to confirm, and `-Tag` commits and tags the release. `-DryRun` runs it all without changing or uploading anything.

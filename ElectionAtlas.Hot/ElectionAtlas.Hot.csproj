@@ -5,12 +5,12 @@
 		saved with the city (ElectionStoreSystem), the city's election state (ElectionSession) and the Burst census
 		readers. This project references the core; the core never references it.
 
-		Debug: the DLL goes only to the hot reloader's folder (%LOCALAPPDATA%\cs2dev\hot, or CS2_HOTRELOAD_DIR), which
-		the HotReloadLoader mod watches (github.com/ngitman/cs2-hot-loader). It must never also sit in Mods\ElectionAtlas
+		Debug with the HotReloadLoader mod installed (github.com/ngitman/cs2-hot-loader): the DLL goes only to the folder
+		the loader watches (%LOCALAPPDATA%\cs2dev\hot, or CS2_HOTRELOAD_DIR). It must never also sit in Mods\ElectionAtlas
 		or anywhere under the game's user-data folder: the game loads any mod DLL in there at startup.
 		  tools\dev.ps1 -Hot            rebuild only this DLL; the running game swaps it in
-		  -p:HotReload=false            Debug without the loader: deploy into Mods\ElectionAtlas like Release
-		Release: the DLL ships in Mods\ElectionAtlas next to ElectionAtlas.dll; the game loads both, no loader involved.
+		Release, and Debug without the loader or with -p:HotReload=false: the DLL goes in Mods\ElectionAtlas next to
+		ElectionAtlas.dll, and the game loads both. Players never need the loader.
 
 		No component types, ISystem, or serialized systems here (saves store a system's assembly-qualified name), and
 		no Burst jobs: the toolchain's post processor and Burst library cover the core only, so jobs stay there.
@@ -32,8 +32,6 @@
 		<DevTools Condition="'$(DevTools)' == '' And '$(Configuration)' == 'Debug'">true</DevTools>
 		<DefineConstants Condition="'$(DevTools)' == 'true'">$(DefineConstants);DEV_TOOLS</DefineConstants>
 
-		<!-- Debug goes to the hot reloader unless -p:HotReload=false. -->
-		<HotReload Condition="'$(HotReload)' == '' And '$(Configuration)' == 'Debug'">true</HotReload>
 		<HotDir Condition="'$(HotDir)' == ''">$(CS2_HOTRELOAD_DIR)</HotDir>
 		<HotDir Condition="'$(HotDir)' == ''">$(LOCALAPPDATA)\cs2dev\hot</HotDir>
 	</PropertyGroup>
@@ -89,28 +87,29 @@
 	<Import Project="..\ElectionAtlas\CheckForLocalPaths.targets" />
 
 	<PropertyGroup Condition="'$(HasModToolchain)' == 'true'">
+		<HotReload Condition="'$(HotReload)' == '' And '$(Configuration)' == 'Debug' And Exists('$(LocalModsPath)\HotReloadLoader\HotReload.Loader.dll')">true</HotReload>
 		<UserDataFullPath Condition="'$(UserDataPath)' != ''">$([System.IO.Path]::GetFullPath('$(UserDataPath)').TrimEnd('\'))\</UserDataFullPath>
 		<HotFullPath>$([System.IO.Path]::GetFullPath('$(HotDir)').TrimEnd('\'))\</HotFullPath>
 		<HotInsideUserData Condition="'$(UserDataFullPath)' != ''">$(HotFullPath.ToUpperInvariant().StartsWith('$(UserDataFullPath.ToUpperInvariant())'))</HotInsideUserData>
 		<ModDeployDir>$(LocalModsPath)\ElectionAtlas</ModDeployDir>
 	</PropertyGroup>
 
-	<!-- Debug with the hot reloader: PDB first, then the DLL, so the loader (which waits for the DLL to settle) reads a matching pair. -->
+	<!-- With the hot reloader: PDB first, then the DLL, so the loader (which waits for the DLL to settle) reads a matching pair. -->
 	<Target Name="DeployHotModule" AfterTargets="Build" Condition="'$(HasModToolchain)' == 'true' And '$(HotReload)' == 'true'">
 		<Error Condition="'$(HotInsideUserData)' == 'True'" Text="The hot folder $(HotFullPath) is inside the game's user-data folder, where the game would load ElectionAtlas.Hot.dll by itself. Point CS2_HOTRELOAD_DIR elsewhere, or unset it." />
-		<Error Condition="Exists('$(ModDeployDir)\$(TargetFileName)')" Text="$(ModDeployDir) holds $(TargetFileName) from a Release (or -p:HotReload=false) deploy, so the game would load it next to the hot reloader's copy. Rebuild the whole Debug mod with the game closed (tools\dev.ps1), which clears that folder." />
+		<Error Condition="Exists('$(ModDeployDir)\$(TargetFileName)')" Text="$(ModDeployDir) holds $(TargetFileName) from a build without the hot reloader, so the game would load it next to the hot reloader's copy. Rebuild the whole Debug mod with the game closed (tools\dev.ps1), which clears that folder." />
 		<Copy SourceFiles="$(OutDir)$(TargetName).pdb" DestinationFolder="$(HotDir)" Condition="Exists('$(OutDir)$(TargetName).pdb')" />
 		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
 		<Message Importance="high" Text="Hot module $(TargetFileName) -> $(HotDir)" />
 	</Target>
 
 	<!--
-		Release (and Debug with -p:HotReload=false): into the core's deployed folder, beside ElectionAtlas.dll, without
-		symbols. The core's DeployWIP deletes that folder first, so this runs after the core has deployed.
+		Without it: into the core's deployed folder, beside ElectionAtlas.dll, with symbols only in Debug. The core's DeployWIP deletes that folder first, so this runs after the core has deployed.
 	-->
 	<Target Name="DeployIntoModFolder" AfterTargets="Build" Condition="'$(HasModToolchain)' == 'true' And '$(HotReload)' != 'true'">
 		<Error Condition="!Exists('$(ModDeployDir)\ElectionAtlas.dll')" Text="$(ModDeployDir) has no ElectionAtlas.dll. Build the core first (build this project without -p:BuildProjectReferences=false)." />
 		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModDeployDir)" />
+		<Copy SourceFiles="$(OutDir)$(TargetName).pdb" DestinationFolder="$(ModDeployDir)" Condition="'$(Configuration)' == 'Debug' And Exists('$(OutDir)$(TargetName).pdb')" />
 		<Message Importance="high" Text="$(TargetFileName) -> $(ModDeployDir)" />
 		<CheckForLocalPaths Condition="'$(Configuration)' == 'Release'" Files="$(ModDeployDir)\$(TargetFileName)" Paths="@(LocalBuildPath)" />
 	</Target>

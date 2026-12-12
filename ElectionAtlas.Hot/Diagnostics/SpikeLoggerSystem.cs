@@ -88,6 +88,12 @@ namespace ElectionAtlas.Diagnostics
             catch (Exception ex) { Log.Error($"[spike 8] ElectionAtlas.Model failed to load: {ex.GetType().Name}: {ex.Message}"); }
         }
 
+        protected override void OnDestroy()
+        {
+            m_Reader?.Dispose();
+            base.OnDestroy();
+        }
+
         protected override void OnGameLoadingComplete(Purpose purpose, GameMode mode)
         {
             base.OnGameLoadingComplete(purpose, mode);

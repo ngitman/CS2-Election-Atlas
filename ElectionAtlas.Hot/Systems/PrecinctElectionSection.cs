@@ -42,6 +42,12 @@ namespace ElectionAtlas.Systems
             m_InfoUISystem.AddMiddleSection(this);
         }
 
+        protected override void OnDestroy()
+        {
+            InfoPanelSections.RemoveMiddle(m_InfoUISystem, this);
+            base.OnDestroy();
+        }
+
         protected override void Reset()
         {
             m_View = null;

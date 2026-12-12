@@ -64,6 +64,7 @@
 		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
 	</ItemGroup>
 
+	<!-- The mod's systems and UI bindings are in ..\ElectionAtlas.Hot, which references this project (see its csproj). -->
 	<!-- The election model; its DLL must ship next to ElectionAtlas.dll (spike 8) -->
 	<ItemGroup>
 		<ProjectReference Include="..\ElectionAtlas.Model\ElectionAtlas.Model.csproj" />
@@ -195,7 +196,8 @@
 
 	<!--
 		Publishing (Properties\PublishProfiles; the Paradox Mods listing already exists, so a release is a new version):
-		  dotnet publish ElectionAtlas\ElectionAtlas.csproj -c Release -p:PublishProfile=PublishNewVersion
+		use tools\release.ps1. `dotnet publish` on this project would deploy the core without ElectionAtlas.Hot.dll,
+		which ElectionAtlas.Hot.csproj adds, and ValidateReleasePayload refuses that.
 		UpdatePublishedConfiguration changes only the listing's text and thumbnail. The toolchain's ModPublisher targets
 		.NET 6, like the post processor, so this replaces the Mod.targets target of the same name to add the same
 		DOTNET_ROLL_FORWARD=Major. DependsOnTargets keeps it after ModPublisherConfig, which builds the arguments.

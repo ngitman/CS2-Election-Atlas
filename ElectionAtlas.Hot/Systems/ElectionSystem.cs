@@ -118,8 +118,6 @@ namespace ElectionAtlas.Systems
             m_TimeDataQuery = GetEntityQuery(Unity.Entities.ComponentType.ReadOnly<TimeData>());
             m_Store = World.GetOrCreateSystemManaged<ElectionStoreSystem>();
             m_Session = m_Store.Session;
-            m_PrepareForSave = PrepareForSave;
-            m_Session.PrepareForSave = m_PrepareForSave;
             m_Reader = new VoterReader(this);
             m_PrecinctInput = new PrecinctInputReader(this);
             m_DistrictQuery = EntityManager.CreateEntityQuery(new Unity.Entities.EntityQueryDesc
@@ -127,6 +125,8 @@ namespace ElectionAtlas.Systems
                 All = new[] { Unity.Entities.ComponentType.ReadOnly<District>() },
                 None = new[] { Unity.Entities.ComponentType.ReadOnly<Temp>(), Unity.Entities.ComponentType.ReadOnly<Deleted>() },
             });
+            m_PrepareForSave = PrepareForSave;
+            m_Session.PrepareForSave = m_PrepareForSave; // last: only once nothing here can fail
         }
 
         /// <summary>The city's districts as entities (not ones being drawn or deleted).</summary>
@@ -135,7 +135,6 @@ namespace ElectionAtlas.Systems
         protected override void OnDestroy()
         {
             m_Reader?.Dispose();
-            // A hot reload destroys this system and creates the new build's; leave the session to that one.
             if (m_Session != null && Equals(m_Session.PrepareForSave, m_PrepareForSave)) m_Session.PrepareForSave = null;
             base.OnDestroy();
         }
@@ -159,7 +158,8 @@ namespace ElectionAtlas.Systems
         protected override void OnGameLoadingComplete(Purpose purpose, GameMode mode)
         {
             base.OnGameLoadingComplete(purpose, mode);
-            if (m_Session.LoadComplete)
+            m_Session.CompleteLoad(purpose, mode);
+            if (m_Session.LoadHandled)
             {
                 // A hot reload replays this for the city that is already open: its data is in the session.
                 m_CityHall.ResetForLoad(Ledger.State);
@@ -168,16 +168,13 @@ namespace ElectionAtlas.Systems
                 Mod.Log.Info($"{GetType().Assembly.GetName().Name}: carrying on with city '{CityName}' ({Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s))");
                 return;
             }
-            m_Session.LoadComplete = true;
-            m_Session.InGame = mode == GameMode.Game;
+            m_Session.LoadHandled = true;
             var loadedSource = m_Session.LoadedSource;
-            bool loadedSave = m_Session.InGame && purpose == Purpose.LoadGame && loadedSource != Hash128.Empty;
-            var restore = m_Session.Restore;
-            m_Session.Restore = null;
-            bool restored = loadedSave && restore != null && restore.Source == loadedSource;
+            bool loadedSave = m_Session.InGame && loadedSource != Hash128.Empty;
+            var restore = m_Session.Restored;
+            bool restored = restore != null;
             if (restored)
             {
-                Ledger = restore.Ledger;
                 try
                 {
                     LogDistrictRemap(restore.Format, restore.Districts ?? MatchDistrictsByName(Ledger));
@@ -188,8 +185,6 @@ namespace ElectionAtlas.Systems
                     Mod.Log.Error(e, "District IDs couldn't be remapped; past elections may not line up with the map");
                 }
             }
-            else if (restore != null)
-                Mod.Log.Warn($"Election data for save asset {restore.Source} was ignored while loading {loadedSource} ({purpose})");
 
             if (loadedSave &&
                 AssetDatabase.global.TryGetAsset(loadedSource, out IAssetData asset) && asset is SaveGameMetadata save)

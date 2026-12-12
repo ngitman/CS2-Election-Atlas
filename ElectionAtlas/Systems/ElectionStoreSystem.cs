@@ -72,12 +72,18 @@ namespace ElectionAtlas.Systems
             Session.ResetForPreload();
         }
 
-        /// <summary>Which save asset was loaded, to match the staged ledger to it. Here in the core, so a hot module that
-        /// first loads after the city did (the loader's replay of OnGameLoadingComplete) can still restore it.</summary>
+        // The load is followed here, in the core, so a city keeps its election history when it's saved while no hot module
+        // is loaded, and a hot module that first loads after the city did still finds it.
         protected override void OnGameLoaded(Context context)
         {
             base.OnGameLoaded(context);
             if (context.purpose == Purpose.LoadGame) Session.LoadedSource = context.instigatorGuid;
+        }
+
+        protected override void OnGameLoadingComplete(Purpose purpose, GameMode mode)
+        {
+            base.OnGameLoadingComplete(purpose, mode);
+            Session.CompleteLoad(purpose, mode);
         }
 
         /// <summary>The city's districts as entities (not ones being drawn or deleted).</summary>
