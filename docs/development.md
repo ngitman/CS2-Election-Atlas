@@ -26,7 +26,7 @@ winget configure .config\configuration.winget   # Git, GitHub CLI, .NET 8 SDK, N
 
 ## Hot reload
 
-This is optional. With [cs2-hot-loader](https://github.com/ngitman/cs2-hot-loader) installed, `tools\dev.ps1 -Hot` rebuilds `ElectionAtlas.Hot` and the running game swaps it in. Changes to `ElectionAtlas` or `ElectionAtlas.Model` still need a restart. Without the loader, Debug builds work as usual, and players never need it.
+This is optional. With [Cimworks](https://github.com/ngitman/cimworks) installed, `tools\dev.ps1 -Hot` rebuilds `ElectionAtlas.Hot` and the running game swaps it in. Changes to `ElectionAtlas` or `ElectionAtlas.Model` still need a restart. Without the loader, Debug builds work as usual, and players never need it.
 
 ## Source layout
 

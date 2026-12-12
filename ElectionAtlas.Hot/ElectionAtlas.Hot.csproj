@@ -5,7 +5,7 @@
 		saved with the city (ElectionStoreSystem), the city's election state (ElectionSession) and the Burst census
 		readers. This project references the core; the core never references it.
 
-		Debug with the HotReloadLoader mod installed (github.com/ngitman/cs2-hot-loader): the DLL goes only to the folder
+		Debug with the HotReloadLoader mod installed (github.com/ngitman/cimworks): the DLL goes only to the folder
 		the loader watches (%LOCALAPPDATA%\cs2dev\hot, or CS2_HOTRELOAD_DIR). It must never also sit in Mods\ElectionAtlas
 		or anywhere under the game's user-data folder: the game loads any mod DLL in there at startup.
 		  tools\dev.ps1 -Hot            rebuild only this DLL; the running game swaps it in
