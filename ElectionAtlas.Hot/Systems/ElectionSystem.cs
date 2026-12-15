@@ -103,6 +103,8 @@ namespace ElectionAtlas.Systems
 
         public bool IsReading => m_Reader != null && m_Reader.InProgress;
         public bool IsCountingElection => IsReading && m_Session.PendingElection;
+        /// <summary>The format of election data from a newer Election Atlas kept in the loaded save; 0 when there's none.</summary>
+        public int NewerSaveFormat => m_Session.NewerSave?.Version ?? 0;
         // The HUD clock uses elapsed simulation frames. The lighting clock can include a time-of-day offset.
         internal uint CityClockTicks => m_Simulation.frameIndex - m_TimeDataQuery.GetSingleton<TimeData>().m_FirstFrame;
 

@@ -28,7 +28,10 @@ namespace ElectionAtlas.Model
         /// <summary>
         /// Save format. 1: ledger, elections, polls. 2: adds an "includes data" flag after the version. 3: adds a
         /// district table after the flag (each live district entity with its id at save time), so ids can be mapped
-        /// to the renumbered entities on load. 4: adds the city's party lineup after the district table.
+        /// to the renumbered entities on load. 4: adds the city's party lineup after the district table. 5: adds each
+        /// election's precincts. Later formats must keep the v3 start (version, flag, district table), so a build that
+        /// can't read them can still keep them (<see cref="NewerSaveData"/>), and should put no other entity references
+        /// after it.
         /// </summary>
         public const int CurrentVersion = 5;
 

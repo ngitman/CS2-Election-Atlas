@@ -59,6 +59,8 @@ export interface Overview {
   elections: number;
   reading: boolean;
   devMonthOffset: number;
+  /** Format of election data from a newer Election Atlas kept in this save; 0 when there's none. */
+  newerSaveFormat: number;
   governing: PartyInfo | null;
   parties: PartyInfo[];
   poll: { month: number; approval: number; intention: number[] } | null;

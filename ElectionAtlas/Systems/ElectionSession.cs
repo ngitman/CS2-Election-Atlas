@@ -37,6 +37,13 @@ namespace ElectionAtlas.Systems
 
         public ElectionLedger Ledger { get; set; } = new ElectionLedger();
         private StagedRestore m_Staged;
+        private (Hash128 Source, NewerSaveData Data) m_StagedNewer;
+
+        /// <summary>
+        /// Election data from a newer Election Atlas in the loaded save, which this build can't read. While it's set, saves
+        /// write it back unchanged instead of this build's elections, and the panel says so.
+        /// </summary>
+        public NewerSaveData NewerSave { get; private set; }
         public Hash128 LoadedSource { get; set; }
         /// <summary>Whether a city is open. Kept by the core, so saving works with no hot module loaded.</summary>
         public bool InGame { get; private set; }
@@ -95,6 +102,14 @@ namespace ElectionAtlas.Systems
             m_Staged = ledger != null && context.purpose == Purpose.LoadGame
                 ? new StagedRestore { Source = context.instigatorGuid, Ledger = ledger, Format = format, Districts = districts }
                 : null;
+            m_StagedNewer = default;
+        }
+
+        /// <summary>Stage election data from a newer build for the save asset being read (the city itself starts with none).</summary>
+        public void StageNewer(Context context, NewerSaveData data)
+        {
+            m_Staged = null;
+            m_StagedNewer = data != null && context.purpose == Purpose.LoadGame ? (context.instigatorGuid, data) : default;
         }
 
         /// <summary>
@@ -106,6 +121,14 @@ namespace ElectionAtlas.Systems
             if (m_LoadComplete) return;
             m_LoadComplete = true;
             InGame = mode == GameMode.Game;
+            var newer = m_StagedNewer;
+            m_StagedNewer = default;
+            if (newer.Data != null && InGame && purpose == Purpose.LoadGame && LoadedSource != Hash128.Empty && newer.Source == LoadedSource)
+            {
+                NewerSave = newer.Data;
+                DataVersion++;
+            }
+
             var staged = m_Staged;
             m_Staged = null;
             if (staged == null) return;
@@ -132,6 +155,8 @@ namespace ElectionAtlas.Systems
             m_LoadComplete = false;
             LoadHandled = false;
             m_Staged = null;
+            m_StagedNewer = default;
+            NewerSave = null;
             Restored = null;
             LoadedSource = Hash128.Empty;
             LoadedSaveName = null;
