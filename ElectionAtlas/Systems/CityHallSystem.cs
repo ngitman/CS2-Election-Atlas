@@ -19,6 +19,7 @@ namespace ElectionAtlas.Systems
     /// and every 256 frames (switching a building off doesn't change any count).
     /// Runs in the UI phase so it also reacts while the game is paused.
     /// </summary>
+    [KeepOnReload]
     public partial class CityHallSystem : GameSystemBase
     {
         private const int kFullCheckEvery = 8; // updates (x 32 frames)

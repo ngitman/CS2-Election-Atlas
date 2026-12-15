@@ -7,9 +7,9 @@ namespace ElectionAtlas.Systems
     public partial class ElectionsUISystem
     {
         private RawValueBinding m_PartyEditor;
-        private Party[] m_EditorParties;
-        private int m_EditorRevision;
-        private string m_EditorMessage = "";
+        [KeepOnReload] private Party[] m_EditorParties;
+        [KeepOnReload] private int m_EditorRevision;
+        [KeepOnReload] private string m_EditorMessage = "";
 
         private void BindPartyEditor()
         {

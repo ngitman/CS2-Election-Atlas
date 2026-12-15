@@ -45,11 +45,11 @@ namespace ElectionAtlas.Diagnostics
         private EntityQuery m_TimeDataQuery;
 
         private bool m_InGame;
-        private bool m_PendingFullReport;
-        private int m_LastYear = int.MinValue;
-        private int m_LastMonth = -1;
-        private int m_LastAdminCount = -1;
-        private int m_MonthsSeen;
+        [KeepOnReload] private bool m_PendingFullReport;
+        [KeepOnReload] private int m_LastYear = int.MinValue;
+        [KeepOnReload] private int m_LastMonth = -1;
+        [KeepOnReload] private int m_LastAdminCount = -1;
+        [KeepOnReload] private int m_MonthsSeen;
         private bool m_Failed;
 
         public override int GetUpdateInterval(SystemUpdatePhase phase) => 1024;

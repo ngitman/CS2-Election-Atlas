@@ -14,15 +14,15 @@ namespace ElectionAtlas.Systems
     {
         private enum LivePhase { Voting, Counting, Results }
 
-        private ElectionSnapshot m_LiveElection;
-        private LivePhase m_LiveAnnounced;
+        [KeepOnReload] private ElectionSnapshot m_LiveElection;
+        [KeepOnReload] private LivePhase m_LiveAnnounced;
         private ValueBinding<bool> m_LiveButton;
         private bool m_NotificationsOn;
 
         private RawValueBinding m_NoticeBinding;
-        private ElectionSnapshot m_NoticeSnapshot;
-        private bool m_NoticeIsResults;
-        private int m_NoticeId;
+        [KeepOnReload] private ElectionSnapshot m_NoticeSnapshot;
+        [KeepOnReload] private bool m_NoticeIsResults;
+        [KeepOnReload] private int m_NoticeId;
 
         private void BindLiveElection()
         {
