@@ -6,8 +6,6 @@ namespace ElectionAtlas.Systems
 {
     public partial class ElectionsUISystem
     {
-        private const uint kCityTicksPerDay = 262144;
-
         private RawValueBinding m_ReplayBinding;
         private ElectionNightPlayback m_Replay;
         private int m_ReplayArchiveIndex = -1;
@@ -76,15 +74,16 @@ namespace ElectionAtlas.Systems
             if (useCityClock)
             {
                 uint ticks = CityTicks;
-                m_LiveElectionDay = ticks / kCityTicksPerDay;
-                m_Replay.FollowGameClock(HourFor(m_LiveElectionDay.Value, ticks));
+                m_LiveElectionDay = CityClock.Day(ticks);
+                m_Replay.FollowGameClock(CityClock.HourOf(m_LiveElectionDay.Value, ticks));
             }
             m_MapView.Update(false);
             SetMapLayer("districts");
             Invalidate();
             PublishReplay();
 #if DEV_TOOLS
-            string mode = useCityClock ? "city clock" : index < 0 ? "sample" : "archive";
+            string mode = useCityClock ? $"city clock, {ClockLabel(CityClock.HourOf(m_LiveElectionDay.Value, CityTicks))}"
+                : index < 0 ? "sample" : "archive";
             Mod.Log.Info($"[election day] started election #{snapshot.Number}, {mode}, " +
                 $"{snapshot.Districts.Length} regions, wave size {waveSize}, prepared in {watch.Elapsed.TotalMilliseconds:0.00} ms (from snapshot)");
 #endif
@@ -126,13 +125,10 @@ namespace ElectionAtlas.Systems
             int previousFrame = m_Replay.FrameIndex;
             bool wasVoting = m_Replay.IsVoting;
             bool changed = m_LiveElectionDay.HasValue
-                ? m_Replay.FollowGameClock(HourFor(m_LiveElectionDay.Value, CityTicks))
+                ? m_Replay.FollowGameClock(CityClock.HourOf(m_LiveElectionDay.Value, CityTicks))
                 : m_Replay.Advance(UnityEngine.Time.unscaledDeltaTime);
             if (changed) PublishReplay(wasVoting || previousFrame != m_Replay.FrameIndex);
         }
-
-        private static double HourFor(uint day, uint ticks) =>
-            ticks / kCityTicksPerDay > day ? 24 : (ticks % kCityTicksPerDay) * (24.0 / kCityTicksPerDay);
 
         private void ToggleReplayPause()
         {
@@ -256,8 +252,8 @@ namespace ElectionAtlas.Systems
         internal string DevJumpClock(double hour)
         {
             uint now = CityTicks;
-            uint target = now / kCityTicksPerDay * kCityTicksPerDay + (uint)(hour / 24.0 * kCityTicksPerDay);
-            string label = $"{(int)hour:00}:{(int)Math.Round(hour % 1 * 60):00}";
+            uint target = CityClock.TicksAt(CityClock.Day(now), hour);
+            string label = ClockLabel(hour);
             if (target <= now) return $"The city clock is already past {label}.";
             m_DevClockTicks = unchecked(m_DevClockTicks + (target - now));
             Mod.Log.Info($"[election day] dev clock: jumped to {label}");
@@ -265,6 +261,13 @@ namespace ElectionAtlas.Systems
         }
 
         private void ResetDevClock() => m_DevClockTicks = 0;
+
+        /// <summary>An hour of the day (0 to 24) as "18:55", as the log and dev messages show it.</summary>
+        private static string ClockLabel(double hour)
+        {
+            int minutes = (int)Math.Round(hour * 60);
+            return $"{minutes / 60:00}:{minutes % 60:00}";
+        }
 #endif
     }
 }

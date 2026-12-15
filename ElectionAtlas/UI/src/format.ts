@@ -8,8 +8,17 @@ export const monthLabel = (index: number | undefined | null): string => {
   return `${MONTHS[month]} ${year}`;
 };
 
-/** An hour of the day as "07:00". */
-export const clock = (hour: number): string => `${hour < 10 ? "0" : ""}${hour}:00`;
+/** Election Day hours on the city clock (ElectionDay.OpeningHour and ClosingHour). */
+export const POLLS_OPEN = 7;
+export const POLLS_CLOSE = 19;
+
+/** A whole hour of the day (0 to 24) as "7 AM", "noon", "7 PM" or "midnight". */
+export const hourOfDay = (hour: number): string => {
+  const h = ((Math.trunc(hour) % 24) + 24) % 24;
+  if (h === 0) return "midnight";
+  if (h === 12) return "noon";
+  return h < 12 ? `${h} AM` : `${h - 12} PM`;
+};
 
 export const pct =(v: number | undefined | null, digits = 1): string =>
   v === undefined || v === null || isNaN(v) ? "-" : `${(v * 100).toFixed(digits)}%`;
