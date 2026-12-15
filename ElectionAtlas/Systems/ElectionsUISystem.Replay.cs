@@ -9,12 +9,12 @@ namespace ElectionAtlas.Systems
         private const uint kCityTicksPerDay = 262144;
 
         private RawValueBinding m_ReplayBinding;
-        private ElectionNightPlayback m_Replay;
-        private int m_ReplayArchiveIndex = -1;
-        private uint? m_LiveElectionDay;
+        [KeepOnReload] private ElectionNightPlayback m_Replay;
+        [KeepOnReload] private int m_ReplayArchiveIndex = -1;
+        [KeepOnReload] private uint? m_LiveElectionDay;
         private bool m_SectionSawReplay;
 #if DEV_TOOLS
-        private uint m_DevClockTicks; // dev-only offset on the replay's view of the city clock (never the simulation)
+        [KeepOnReload] private uint m_DevClockTicks; // dev-only offset on the replay's view of the city clock (never the simulation)
 #else
         private const uint m_DevClockTicks = 0;
 #endif

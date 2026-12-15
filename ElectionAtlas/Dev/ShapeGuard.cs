@@ -9,7 +9,11 @@ namespace ElectionAtlas.Dev
     /// Dev builds only. Replays a UI write against a managed recorder before the real (native) writer sees it,
     /// and refuses writes that would crash the UI engine: a type name whose properties differ from the first time
     /// it was written, or an array with a different number of elements than it declared. See the rule in UiWriters.
+    ///
+    /// Kept across a hot reload, because the UI engine keeps the shapes it has seen until the game quits: a new build that
+    /// changes one is refused here, with the reason in the log, instead of crashing the game. Restart to use the new shape.
     /// </summary>
+    [KeepOnReload]
     internal static class ShapeGuard
     {
         private static readonly Dictionary<string, string> s_Shapes = new Dictionary<string, string>();

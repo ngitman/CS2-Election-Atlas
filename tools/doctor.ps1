@@ -124,6 +124,15 @@ if (Test-Job 'Deploy') {
     else { Add-Result OK 'The Paradox Mods subscription is off' }
 }
 
+# ---- Hot reload (optional, tools\dev.ps1 -Hot)
+if ($everything -and $modsPath -and (Test-Path -LiteralPath (Join-Path $modsPath 'HotReloadLoader\HotReload.Loader.dll'))) {
+    if ($env:CIMWORKS_DIR -and (Test-Path -LiteralPath (Join-Path $env:CIMWORKS_DIR 'src\Cimworks\build\Cimworks.Hot.targets'))) { Add-Result OK 'Hot reload (Cimworks)' }
+    else { Add-Result WARN "Cimworks' loader is installed, but CIMWORKS_DIR doesn't point at a checkout that reloads one-DLL mods, so tools\dev.ps1 -Hot won't work." }
+    $hotDir = if ($env:CS2_HOTRELOAD_DIR) { $env:CS2_HOTRELOAD_DIR } else { Join-Path $env:LOCALAPPDATA 'cs2dev\hot' }
+    $hotBuilds = @(Get-ChildItem -Path (Join-Path $hotDir 'ElectionAtlas*.dll') -ErrorAction SilentlyContinue)
+    if ($hotBuilds) { Add-Result WARN "The game swaps in $(($hotBuilds | ForEach-Object { $_.Name }) -join ', ') from $hotDir at every start. Delete what you don't want there." }
+}
+
 # ---- Commits go public
 if (Test-Job 'Tag') {
     $email = if (Test-Tool 'git') { & git -C $repo config user.email } else { '' }

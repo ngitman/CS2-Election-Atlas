@@ -32,7 +32,7 @@ namespace ElectionAtlas.Systems
         private ValueBinding<bool> m_MapView;
 
         private GovernmentState m_LastState = GovernmentState.NoCityHall;
-        private int m_ElectionIndex = -1; // -1 = latest
+        [KeepOnReload] private int m_ElectionIndex = -1; // -1 = latest
         private long m_LastKey = long.MinValue;
 
         protected override void OnCreate()
@@ -87,31 +87,31 @@ namespace ElectionAtlas.Systems
             m_ElectionIndex = -1;
             Invalidate();
             m_CitySession.Update(m_CitySession.value + 1);
+#if DEV_TOOLS
+            KeepBindingValues();
+#endif
         }
 
         protected override void OnUpdate()
         {
             base.OnUpdate();
+#if DEV_TOOLS
+            KeepBindingValues();
+#endif
             if (!m_Elections.HasLoadedCity) return;
             m_Elections.CollectPrecinctCounts();
 #if DEV_TOOLS
             if (m_NoticeSnapshot != null && !IsArchived(m_NoticeSnapshot)) ClearElectionNotice(); // after a dev Reset
 #endif
 
-            // Only touch the binding when the state changes (Enum.ToString allocates).
-            var state = m_CityHall.State;
-            if (state != m_LastState)
-            {
-                m_LastState = state;
-                m_GovernmentState.Update(state.ToString());
-            }
+            SyncGovernmentState();
 
             var resultNotice = m_Elections.PendingResultNotice;
-            bool opening = m_CityHall.PendingUnlockNotice || resultNotice != ResultNotice.None;
+            bool opening = m_CityHall.PendingUnlockNotice || resultNotice != ElectionSystem.ResultNotice.None;
             m_CityHall.PendingUnlockNotice = false;
-            if (resultNotice != ResultNotice.None)
+            if (resultNotice != ElectionSystem.ResultNotice.None)
             {
-                m_Elections.PendingResultNotice = ResultNotice.None;
+                m_Elections.PendingResultNotice = ElectionSystem.ResultNotice.None;
                 m_ElectionIndex = -1;
                 EndReplay();
                 ClearElectionNotice();
@@ -119,7 +119,7 @@ namespace ElectionAtlas.Systems
                 if (Mod.Settings?.ResultReveal == ResultReveal.ElectionDay)
                 {
                     WatchElectionDay(archive.Count - 1,
-                        resultNotice == ResultNotice.Scheduled && Mod.Settings.ElectionDayPace == ElectionDayPace.CityClock);
+                        resultNotice == ElectionSystem.ResultNotice.Scheduled && Mod.Settings.ElectionDayPace == ElectionDayPace.CityClock);
                     BeginLiveElection();
                 }
                 else ShowElectionNotice(archive.Latest, results: true);
@@ -132,6 +132,15 @@ namespace ElectionAtlas.Systems
             if (!m_PanelOpen.value && !opening) return;
             RefreshPanel();
             if (opening) m_PanelOpen.Update(true);
+        }
+
+        /// <summary>Only touches the binding when the state changes (Enum.ToString allocates).</summary>
+        private void SyncGovernmentState()
+        {
+            var state = m_CityHall.State;
+            if (state == m_LastState) return;
+            m_LastState = state;
+            m_GovernmentState.Update(state.ToString());
         }
 
         private void RefreshPanel()

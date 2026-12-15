@@ -91,6 +91,12 @@ namespace ElectionAtlas.Dev
             m_Status.Update("Developer tools ready.");
         }
 
+        protected override void OnDestroy()
+        {
+            m_Reader?.Dispose();
+            base.OnDestroy();
+        }
+
         // ---------------------------------------------------------------- commands
 
         private string SpikeReport()
@@ -236,12 +242,6 @@ namespace ElectionAtlas.Dev
                 return $"Unknown government state '{state}'.";
             m_CityHall.DevSetState(parsed);
             return $"Government state forced to {parsed}. The next City Hall check (a few seconds) re-applies the gate rules from it.";
-        }
-
-        protected override void OnDestroy()
-        {
-            m_Reader?.Dispose();
-            base.OnDestroy();
         }
 
         // ---------------------------------------------------------------- helpers
