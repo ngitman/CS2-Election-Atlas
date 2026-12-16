@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Model
 {
@@ -7,8 +8,9 @@ namespace ElectionAtlas.Model
     public sealed class PollRecord
     {
         public PollRecord(int monthIndex, string governingPartyId, string[] partyIds, float approval, float[] intention,
-            long[] districtIds, float[] districtApproval)
+            long[] districtIds, float[] districtApproval, TermBreakdown terms = default)
         {
+            Terms = terms;
             MonthIndex = monthIndex;
             GoverningPartyId = governingPartyId;
             PartyIds = partyIds ?? throw new ArgumentNullException(nameof(partyIds));
@@ -24,12 +26,15 @@ namespace ElectionAtlas.Model
         public float Approval { get; }
         public float[] Intention { get; }
 
+        /// <summary>The points the government's decisions and the state of the city moved approval by, citywide.</summary>
+        public TermBreakdown Terms { get; }
+
         /// <summary>Per-district approval; dropped (null) once the record is older than the district window.</summary>
         public long[] DistrictIds { get; internal set; }
         public float[] DistrictApproval { get; internal set; }
 
         internal PollRecord WithDistrictIds(DistrictRemap remap) =>
-            new PollRecord(MonthIndex, GoverningPartyId, PartyIds, Approval, Intention, remap.Map(DistrictIds), DistrictApproval);
+            new PollRecord(MonthIndex, GoverningPartyId, PartyIds, Approval, Intention, remap.Map(DistrictIds), DistrictApproval, Terms);
 
         public static PollRecord From(PollResult poll, int monthIndex, string governingPartyId, IReadOnlyList<DistrictInfo> districts)
         {
@@ -42,7 +47,7 @@ namespace ElectionAtlas.Model
             }
 
             return new PollRecord(monthIndex, governingPartyId, (string[])poll.PartyIds.Clone(), poll.Approval,
-                (float[])poll.Intention.Clone(), ids, approval);
+                (float[])poll.Intention.Clone(), ids, approval, poll.Terms);
         }
     }
 

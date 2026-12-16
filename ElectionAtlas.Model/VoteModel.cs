@@ -30,8 +30,9 @@ namespace ElectionAtlas.Model
         /// <summary>
         /// As above, and gives how a failing government moves the group's turnout (<see cref="FailureTurnout"/>): none under
         /// <see cref="FailureReaction.Uniform"/>, where the whole shock comes off the governing party's appeal.
+        /// <paramref name="incumbentGain"/> is credit for what the government did well: it joins the bonus either way.
         /// </summary>
-        public static void Shares(Position voter, float avgHappiness, IReadOnlyList<Party> parties, int incumbentIndex, ModelConfig cfg, float[] sharesOut, float incumbentPenalty, out FailureTurnout turnout)
+        public static void Shares(Position voter, float avgHappiness, IReadOnlyList<Party> parties, int incumbentIndex, ModelConfig cfg, float[] sharesOut, float incumbentPenalty, out FailureTurnout turnout, float incumbentGain = 0f)
         {
             if (parties == null) throw new ArgumentNullException(nameof(parties));
             if (sharesOut == null || sharesOut.Length < parties.Count)
@@ -42,7 +43,7 @@ namespace ElectionAtlas.Model
             bool uneven = failure.Reaction == FailureReaction.Uneven && incumbentIndex >= 0;
             float happiness = IncumbentBonus(avgHappiness, cfg);
             // Uneven: only a happy group's bonus is a plain bonus; unhappiness joins the City Hall's shock below.
-            float bonus = uneven ? Math.Max(0f, happiness) : happiness - incumbentPenalty;
+            float bonus = (uneven ? Math.Max(0f, happiness) : happiness - incumbentPenalty) + incumbentGain;
 
             // Softmax, shifted by the largest utility so exp() never overflows.
             float max = float.NegativeInfinity;

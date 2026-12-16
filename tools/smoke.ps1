@@ -12,6 +12,7 @@
     census     the voter read: consistent counts, Burst code, voters to test with
     poll       Run poll: sane approval and intentions, recorded for this month
     election   Run election: a new archive entry whose numbers and map colors hold together
+    approval   a tax rise, a budget cut, unemployment and a closed clinic each lower approval; undone afterwards
     replay     Election Day replay stepped to its final frame; totals and seats equal the archive
     live       a live Election Day: the button beside Chirper comes and goes, both notices write cleanly
     map        the results map: geometry built and drawn, every district filled with its winner's color
@@ -57,7 +58,7 @@ $modLog = Join-Path $UserData 'Logs\ElectionAtlas.Mod.log'
 $playerLog = Join-Path $UserData 'Player.log'
 $flagDir = Join-Path $UserData 'ModsData\ElectionAtlas\dev'
 $flag = Join-Path $flagDir 'autotest.json'
-$known = 'save', 'census', 'poll', 'election', 'replay', 'live', 'map', 'precincts', 'bindings', 'all'
+$known = 'save', 'census', 'poll', 'election', 'approval', 'replay', 'live', 'map', 'precincts', 'bindings', 'all'
 
 function Read-Log([string]$path) {
     # The game keeps its logs open; read with sharing so it's never blocked.

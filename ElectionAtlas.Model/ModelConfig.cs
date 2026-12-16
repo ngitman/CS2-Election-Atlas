@@ -46,6 +46,9 @@ namespace ElectionAtlas.Model
         /// <summary>How voters punish a failing government: every district alike (Uniform), or unevenly by loyalty.</summary>
         public FailureWeights Failure = new FailureWeights();
 
+        /// <summary>How the government's decisions and the state of the city move approval (see ApprovalModel).</summary>
+        public Approval.ApprovalWeights Approval = new Approval.ApprovalWeights();
+
         // Approximate real-world averages; check against official sources before release.
         public TurnoutPresetData UsMunicipal = new TurnoutPresetData(0.25f, 1.2f);
         public TurnoutPresetData UsGeneral = new TurnoutPresetData(0.65f, 1.0f);

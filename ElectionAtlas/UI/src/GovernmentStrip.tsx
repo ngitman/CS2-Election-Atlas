@@ -43,7 +43,7 @@ export const GovernmentStrip = ({ o }: { o: Overview | null }) => {
         <div className="ea-strip__cell">
           <div className="ea-muted ea-small">Approval</div>
           <div className="ea-strip__value">{o.poll ? approvalPct(o.poll.approval) : "-"}</div>
-          <div className="ea-muted ea-small">{o.poll ? `poll of ${monthLabel(o.poll.month)}` : "no poll yet"}</div>
+          <div className="ea-muted ea-small">{!o.poll ? "no poll yet" : o.poll.interim ? "after recent decisions" : `poll of ${monthLabel(o.poll.month)}`}</div>
         </div>
         <div className="ea-strip__cell">
           <div className="ea-muted ea-small">Next election</div>

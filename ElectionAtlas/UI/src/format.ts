@@ -38,6 +38,9 @@ export const inkFor = (hex: string): string => {
 export const approvalPct = (v: number | undefined | null): string =>
   v === undefined || v === null || isNaN(v) ? "-" : `${Math.round(v)}%`;
 
+/** Points added to or taken from approval, as "+1.5 pts" or "-6.0 pts". */
+export const approvalPoints = (v: number): string => `${v > 0 ? "+" : "-"}${Math.abs(v).toFixed(1)} pts`;
+
 /** A #rrggbb color with an alpha, for tinted backgrounds. */
 export const withAlpha = (hex: string, alpha: number): string => {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");

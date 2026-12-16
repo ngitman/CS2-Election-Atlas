@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Colossal.UI.Binding;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Systems
 {
@@ -66,6 +67,22 @@ namespace ElectionAtlas.Systems
             w.ArrayBegin((uint)parties.Count);
             foreach (var party in parties) w.Party(party.Id, party.Name, party.Color, party.Position);
             w.ArrayEnd();
+        }
+
+        /// <summary>The points of approval each cause adds or takes away.</summary>
+        public static void ApprovalTerms(this IJsonWriter w, TermBreakdown terms)
+        {
+            w.TypeBegin("ElectionAtlas.ApprovalTerms");
+            w.Prop("unemployment", terms.Unemployment);
+            w.Prop("budget", terms.Budget);
+            w.Prop("tax", terms.Tax);
+            w.Prop("fees", terms.Fees);
+            w.Prop("buildings", terms.Buildings);
+            w.Prop("coverage", terms.Coverage);
+            w.Prop("rent", terms.Rent);
+            w.Prop("commute", terms.Commute);
+            w.Prop("homelessness", terms.Homelessness);
+            w.TypeEnd();
         }
 
         /// <summary>One district: its result in an election and how it feels about the government now.</summary>

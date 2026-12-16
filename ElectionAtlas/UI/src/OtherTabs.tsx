@@ -1,8 +1,8 @@
 import React from "react";
 import { trigger } from "cs2/api";
-import { GROUP, History, Polls } from "./bindings";
-import { approvalPct, monthLabel, pct } from "./format";
-import { Dot, ShareBar, Sparkline, StackBar } from "./parts";
+import { ApprovalTerms, GROUP, History, Overview, Polls } from "./bindings";
+import { approvalPct, approvalPoints, monthLabel, pct } from "./format";
+import { Dot, InfoLine, ShareBar, Sparkline, StackBar } from "./parts";
 
 // ------------------------------------------------------------------ History
 
@@ -48,7 +48,46 @@ export const HistoryTab = ({ h, shownIndex, onShow }: { h: History | null; shown
 
 // ------------------------------------------------------------------ Polls
 
-export const PollsTab = ({ p }: { p: Polls | null }) => {
+const CAUSES: { key: keyof ApprovalTerms; label: string }[] = [
+  { key: "unemployment", label: "Unemployment" },
+  { key: "budget", label: "Service budgets" },
+  { key: "tax", label: "Taxes" },
+  { key: "fees", label: "Service fees" },
+  { key: "buildings", label: "Service buildings closed or opened" },
+  { key: "coverage", label: "Services out of reach" },
+  { key: "rent", label: "Rent" },
+  { key: "commute", label: "Longer commutes" },
+  { key: "homelessness", label: "Homelessness" },
+];
+
+/** The causes that move approval most, biggest first; small ones aren't worth a line. */
+const ApprovalCauses = ({ poll }: { poll: Overview["poll"] }) => {
+  const terms = poll?.terms;
+  if (!poll || !terms) return null;
+  const causes = CAUSES.map((c) => ({ label: c.label, points: terms[c.key] }))
+    .filter((c) => Math.abs(c.points) >= 0.5)
+    .sort((a, b) => Math.abs(b.points) - Math.abs(a.points))
+    .slice(0, 3);
+
+  return (
+    <div className="ea-section">
+      <div className="ea-section__title">What moves approval</div>
+      {poll.interim ? (
+        <div className="ea-muted ea-small">
+          {`Now ${approvalPct(poll.approval)}, after the government's latest decisions. The next monthly poll goes on record.`}
+        </div>
+      ) : null}
+      {causes.map((c) => (
+        <InfoLine key={c.label} label={c.label}>{approvalPoints(c.points)}</InfoLine>
+      ))}
+      {causes.length === 0 ? (
+        <div className="ea-muted ea-small">No decision or problem stands out. Approval follows how happy residents are.</div>
+      ) : null}
+    </div>
+  );
+};
+
+export const PollsTab = ({ p, poll }: { p: Polls | null; poll: Overview["poll"] }) => {
   const records = p?.records ?? [];
   if (!p || records.length === 0) return <div className="ea-empty">No polls yet. Polls run every month while a City Hall stands.</div>;
   const last = records[records.length - 1];
@@ -61,6 +100,7 @@ export const PollsTab = ({ p }: { p: Polls | null }) => {
         <span>{monthLabel(records[0].month)}</span>
         <span>{`${monthLabel(last.month)}: ${approvalPct(last.approval)}`}</span>
       </div>
+      <ApprovalCauses poll={poll} />
 
       <div className="ea-section">
         <div className="ea-section__title">{`Voting intention, ${monthLabel(last.month)}`}</div>

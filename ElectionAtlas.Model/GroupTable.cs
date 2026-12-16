@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Model
 {
@@ -13,7 +14,9 @@ namespace ElectionAtlas.Model
         private readonly DistrictProfile[] m_Profiles;
 
         /// <param name="profiles">Each district's profile by index (null: all Unknown). The outside bucket is Unknown.</param>
-        public GroupTable(int districtCount, IEnumerable<VoterGroup> groups, IReadOnlyList<DistrictProfile> profiles = null)
+        /// <param name="approval">The non-empty groups' approval inputs, in order (null: not measured).</param>
+        public GroupTable(int districtCount, IEnumerable<VoterGroup> groups, IReadOnlyList<DistrictProfile> profiles = null,
+            ApprovalInputs approval = null)
         {
             if (districtCount < 1) throw new ArgumentOutOfRangeException(nameof(districtCount));
             if (groups == null) throw new ArgumentNullException(nameof(groups));
@@ -30,7 +33,11 @@ namespace ElectionAtlas.Model
                 total += g.Count;
             }
 
+            if (approval != null && approval.GroupCount != list.Count)
+                throw new ArgumentException($"Need approval inputs for {list.Count} groups, got {approval.GroupCount}.", nameof(approval));
+
             DistrictCount = districtCount;
+            Approval = approval;
             m_Groups = list.ToArray();
             TotalVoters = total;
             Traits = CityTraits.Of(m_Groups);
@@ -40,6 +47,7 @@ namespace ElectionAtlas.Model
         private GroupTable(GroupTable source, IReadOnlyList<DistrictProfile> profiles)
         {
             DistrictCount = source.DistrictCount;
+            Approval = source.Approval;
             m_Groups = source.m_Groups;
             TotalVoters = source.TotalVoters;
             Traits = source.Traits;
@@ -63,6 +71,9 @@ namespace ElectionAtlas.Model
 
         public IReadOnlyList<VoterGroup> Groups => m_Groups;
 
+        /// <summary>Each group's approval inputs, or null when the census didn't take them.</summary>
+        public ApprovalInputs Approval { get; }
+
         /// <summary>Voting-age residents across all groups.</summary>
         public long TotalVoters { get; }
 
@@ -79,14 +90,21 @@ namespace ElectionAtlas.Model
         /// Builds a table from the sums the in-game reader fills, one per <see cref="GroupKey"/> slot. The array must be
         /// districtCount x <see cref="GroupKey.SlotsPerDistrict"/> long.
         /// </summary>
-        public static GroupTable FromSlots(int districtCount, GroupSums[] slots, IReadOnlyList<DistrictProfile> profiles = null)
+        /// <param name="approvalSums">Each slot's <see cref="ApprovalRow"/> sums, taken at <paramref name="approvalTime"/>
+        /// (in months); null without them.</param>
+        public static GroupTable FromSlots(int districtCount, GroupSums[] slots, IReadOnlyList<DistrictProfile> profiles = null,
+            float[] approvalSums = null, double approvalTime = 0)
         {
             if (slots == null) throw new ArgumentNullException(nameof(slots));
             int length = districtCount * GroupKey.SlotsPerDistrict;
             if (slots.Length < length)
                 throw new ArgumentException($"The slot array must hold at least {length} entries.", nameof(slots));
 
+            if (approvalSums != null && approvalSums.Length < length * ApprovalRow.Stride)
+                throw new ArgumentException($"The approval sums must hold {length} rows.", nameof(approvalSums));
+
             var groups = new List<VoterGroup>();
+            var rows = approvalSums != null ? new List<float>() : null;
             for (int key = 0; key < length; key++)
             {
                 if (slots[key].Count <= 0)
@@ -94,9 +112,11 @@ namespace ElectionAtlas.Model
 
                 GroupKey.Decode(key, out int district, out AgeBand age, out int education, out int wealth, out JobSector job);
                 groups.Add(VoterGroup.FromSums(district, age, education, wealth, job, slots[key]));
+                for (int e = 0; rows != null && e < ApprovalRow.Stride; e++)
+                    rows.Add(approvalSums[key * ApprovalRow.Stride + e] / slots[key].Count);
             }
 
-            return new GroupTable(districtCount, groups, profiles);
+            return new GroupTable(districtCount, groups, profiles, rows != null ? new ApprovalInputs(rows.ToArray(), approvalTime) : null);
         }
     }
 

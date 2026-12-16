@@ -63,6 +63,14 @@ namespace ElectionAtlas
                 { m_Setting.GetEnumValueLocaleID(PlaceEffects.On), "Shapes the vote" },
                 { m_Setting.GetEnumValueLocaleID(PlaceEffects.Off), "Ignored" },
 
+                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.GovernmentActions)), "Government actions affect approval" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.GovernmentActions)), "On: voters react to budgets, taxes, fees and service buildings closing or opening, and to unemployment, services, rent, commutes and homelessness. Those who rely on a service or pay a tax react most, and approval carries into the next election. Off: approval follows happiness and the City Hall only." },
+                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.ActionSensitivity)), "How strongly voters react" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.ActionSensitivity)), "How far government actions and the state of the city move approval. Mild is half of normal, strong is half as much again." },
+                { m_Setting.GetEnumValueLocaleID(ActionSensitivity.Mild), "Mild" },
+                { m_Setting.GetEnumValueLocaleID(ActionSensitivity.Normal), "Normal" },
+                { m_Setting.GetEnumValueLocaleID(ActionSensitivity.Strong), "Strong" },
+
                 { m_Setting.GetOptionGroupLocaleID(Setting.kSaveGroup), "Saving" },
                 { m_Setting.GetOptionLabelLocaleID(nameof(Setting.SaveElectionData)), "Save election data in the city" },
                 { m_Setting.GetOptionDescLocaleID(nameof(Setting.SaveElectionData)), "Keeps the city's parties, elections, polls and the government's state in your save. A save written without it loads with the default parties and no election history. A save written with it still loads without the mod: the game skips the election data. Applies the next time you save." },
