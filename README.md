@@ -29,6 +29,7 @@
 - 📊 **Monthly polls.** Follow voting intention and approval of the government between elections.
 - 🎨 **Your own parties.** Set names, colors and political positions for each city.
 - 🏛️ **A City Hall that matters.** Let it fail, and the governing party pays for it at the ballot box.
+- 📣 **Decisions that matter.** Cut a budget, raise a tax or close a clinic, and the people it hits remember.
 - 🕰️ **Replayable history.** Past elections are saved with your city, and you can watch any of them again.
 
 ## Quick start

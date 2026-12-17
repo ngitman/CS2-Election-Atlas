@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Model.Precincts;
 using Game;
 using Unity.Collections;
@@ -32,6 +33,9 @@ namespace ElectionAtlas.Systems
     /// fails to read leaves the city on the default lineup and keeps its history. v1–v3 saves have none, so the
     /// city takes the default once it loads (<see cref="ElectionLedger.Lineup"/>) and the next save writes it.
     /// v5 adds each election's precinct boundaries and returns. Older saves still have their district results.
+    /// v6 adds what moved each poll's approval, and at the very end the government's record (<see cref="ApprovalRecord"/>):
+    /// its recent decisions, the budgets, taxes and fees they left, and what people are used to in each map cell that has
+    /// homes. A record that doesn't read is dropped on its own. Older saves have none, so voters start with a clean slate.
     /// </summary>
     public partial class ElectionStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
     {
@@ -40,6 +44,7 @@ namespace ElectionAtlas.Systems
         // Sanity limits: a block claiming more than these is corrupt, not a big city.
         private const int kMaxElections = 100000, kMaxParties = PartyLineupSettings.MaxParties, kMaxDistricts = 100000, kMaxPolls = 1000000;
         private const int kMaxPrecincts = 100000, kMaxPrecinctRings = 100000, kMaxRingCoordinates = 2_000_000;
+        private const int kMaxGridSide = 1024;
 
         private ElectionSystem m_Elections;
 
@@ -152,7 +157,10 @@ namespace ElectionAtlas.Systems
                     WriteLong(writer, r.DistrictIds[i]);
                     writer.Write(r.DistrictApproval[i]);
                 }
+                for (int t = 0; t < TermBreakdown.Count; t++) writer.Write(r.Terms[t]);
             }
+
+            WriteApproval(writer, l.Approval);
 
             Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup.Length} parties; city '{m_Elections.CityName}'");
         }
@@ -286,7 +294,24 @@ namespace ElectionAtlas.Systems
                     }
                 }
 
-                l.Polls.Add(new PollRecord(monthIndex, governingId, ids, approval, intention, districtIds, districtApproval));
+                var terms = new TermBreakdown();
+                if (version >= 6)
+                {
+                    for (int t = 0; t < TermBreakdown.Count; t++)
+                    {
+                        reader.Read(out float points);
+                        terms[t] = points;
+                    }
+                }
+
+                l.Polls.Add(new PollRecord(monthIndex, governingId, ids, approval, intention, districtIds, districtApproval, terms));
+            }
+
+            if (version >= 6)
+            {
+                // It's the last thing in the block, so the elections and polls are safe whatever is wrong with it.
+                try { l.Approval = ReadApproval(reader); }
+                catch (Exception e) { Mod.Log.Warn($"What voters remember of the government couldn't be read ({e.Message}); they start with a clean slate"); }
             }
 
             string lineup = l.Parties != null ? $"{l.Parties.Length} parties" : "no party lineup";
@@ -352,6 +377,96 @@ namespace ElectionAtlas.Systems
             }
         }
 
+        /// <summary>v6: the government's recent decisions, the budgets, taxes and fees as they left them, and the per-cell averages.</summary>
+        private static void WriteApproval<TWriter>(TWriter writer, ApprovalRecord record) where TWriter : IWriter
+        {
+            var actions = record.Actions.Actions;
+            writer.Write(actions.Count);
+            foreach (var action in actions)
+            {
+                writer.Write((int)action.Kind);
+                writer.Write(action.Key);
+                writer.Write(action.Delta);
+                WriteDouble(writer, action.Time);
+                writer.Write(DistrictKey.ToEntity(action.Building)); // null once the building is gone
+                writer.Write(action.X);
+                writer.Write(action.Z);
+                writer.Write(action.Range);
+            }
+
+            var levers = record.Levers.Settled;
+            writer.Write(levers?.Length ?? -1);
+            for (int i = 0; i < (levers?.Length ?? 0); i++) writer.Write(levers[i]);
+
+            var grid = record.References;
+            writer.Write(grid?.Width ?? 0);
+            if (grid == null) return;
+            writer.Write(grid.Height);
+            WriteDouble(writer, grid.Time);
+            int measured = 0;
+            for (int c = 0; c < grid.Width * grid.Height; c++) if (grid.IsMeasured(c)) measured++;
+            writer.Write(measured);
+            for (int c = 0; c < grid.Width * grid.Height; c++)
+            {
+                if (!grid.IsMeasured(c)) continue;
+                writer.Write(c);
+                for (int i = 0; i < CellReferences.Stride; i++) writer.Write(grid.Values[c * CellReferences.Stride + i]);
+            }
+        }
+
+        private static ApprovalRecord ReadApproval<TReader>(TReader reader) where TReader : IReader
+        {
+            var record = new ApprovalRecord();
+            reader.Read(out int count);
+            Check(count, ActionLedger.Capacity, "government decisions");
+            var actions = new GovernmentAction[count];
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out int kind);
+                reader.Read(out int key);
+                reader.Read(out float delta);
+                double time = ReadDouble(reader);
+                reader.Read(out Entity building);
+                reader.Read(out float x);
+                reader.Read(out float z);
+                reader.Read(out float range);
+                actions[i] = new GovernmentAction((ActionKind)kind, key, delta, time, DistrictKey.Of(building), x, z, range);
+            }
+            record.Actions.Load(actions);
+
+            reader.Read(out int leverCount);
+            if (leverCount >= 0)
+            {
+                Check(leverCount, GovernmentLevers.Count, "budgets, taxes and fees");
+                var levers = new float[leverCount];
+                for (int i = 0; i < leverCount; i++) reader.Read(out levers[i]);
+                record.Levers.Reset(levers);
+            }
+
+            reader.Read(out int width);
+            if (width == 0) return record;
+            reader.Read(out int height);
+            Check(width, kMaxGridSide, "map cells across");
+            Check(height, kMaxGridSide, "map cells up");
+            double measuredAt = ReadDouble(reader);
+            var values = new float[width * height * CellReferences.Stride];
+            for (int i = 0; i < values.Length; i++) values[i] = -1f;
+            reader.Read(out int measured);
+            Check(measured, width * height, "measured map cells");
+            for (int m = 0; m < measured; m++)
+            {
+                reader.Read(out int cell);
+                Check(cell, width * height - 1, "map cell number");
+                for (int i = 0; i < CellReferences.Stride; i++)
+                {
+                    reader.Read(out float value);
+                    values[cell * CellReferences.Stride + i] = float.IsNaN(value) || float.IsInfinity(value) ? -1f : value;
+                }
+            }
+            record.References = new CellReferenceGrid(width, height, values, measuredAt);
+            return record;
+        }
+
         /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
         private static Party[] ReadLineup<TReader>(TReader reader) where TReader : IReader
         {
@@ -413,5 +528,11 @@ namespace ElectionAtlas.Systems
             reader.Read(out int hi);
             return ((long)hi << 32) | (uint)lo;
         }
+
+        private static void WriteDouble<TWriter>(TWriter writer, double v) where TWriter : IWriter =>
+            WriteLong(writer, BitConverter.DoubleToInt64Bits(v));
+
+        private static double ReadDouble<TReader>(TReader reader) where TReader : IReader =>
+            BitConverter.Int64BitsToDouble(ReadLong(reader));
     }
 }

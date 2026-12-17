@@ -7,6 +7,7 @@ using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using ElectionAtlas.Diagnostics;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Systems;
 using Game;
 using Game.Simulation;
@@ -28,6 +29,7 @@ namespace ElectionAtlas.Dev
         private CityHallSystem m_CityHall;
         private ElectionSystem m_Elections;
         private ElectionsUISystem m_ElectionUI;
+        private GovernmentActionSystem m_Actions;
         private TimeSystem m_TimeSystem;
         private VoterReader m_Reader; // its own instance: never the one the census is using
         private PrecinctInputReader m_PrecinctExport;
@@ -40,6 +42,7 @@ namespace ElectionAtlas.Dev
             m_CityHall = World.GetOrCreateSystemManaged<CityHallSystem>();
             m_Elections = World.GetOrCreateSystemManaged<ElectionSystem>();
             m_ElectionUI = World.GetOrCreateSystemManaged<ElectionsUISystem>();
+            m_Actions = World.GetOrCreateSystemManaged<GovernmentActionSystem>();
             m_TimeSystem = World.GetOrCreateSystemManaged<TimeSystem>();
             m_Reader = new VoterReader(this);
             m_PrecinctExport = new PrecinctInputReader(this);
@@ -65,6 +68,21 @@ namespace ElectionAtlas.Dev
             })));
             AddBinding(new TriggerBinding(kGroup, "devRoadFingerprint", () => Run("check road fingerprint", m_PrecinctExport.CheckFingerprint)));
             AddBinding(new TriggerBinding(kGroup, "devComparePlace", () => Run("compare where voters live", ComparePlaceEffects)));
+            AddBinding(new TriggerBinding(kGroup, "devApprovalBreakdown", () => Run("approval breakdown", () => m_Elections.DevApprovalBreakdown(m_Reader))));
+            AddBinding(new TriggerBinding(kGroup, "devApprovalActions", () => Run("remembered decisions", m_Elections.DevActions)));
+            AddBinding(new TriggerBinding(kGroup, "devApprovalInputs", () => Run("raw approval inputs", () => m_Elections.DevApprovalInputs(m_Reader))));
+            AddBinding(new TriggerBinding(kGroup, "devApprovalClear", () => Run("forget decisions", m_Elections.DevClearActions)));
+            // "Education:-25", "Healthcare:closed": what, then the change.
+            AddBinding(new TriggerBinding<string>(kGroup, "devBudget", s => Run("change a budget", () =>
+            {
+                var kind = (BudgetKind)Enum.Parse(typeof(BudgetKind), s.Split(':')[0]);
+                return m_Actions.DevSetBudget(kind, m_Actions.DevBudget(kind) + Whole(s.Split(':')[1]));
+            })));
+            AddBinding(new TriggerBinding<string>(kGroup, "devHomeTax", s => Run("change the residential tax", () =>
+                m_Actions.DevSetResidentialTax(m_Actions.DevResidentialTax + Whole(s)))));
+            AddBinding(new TriggerBinding<string>(kGroup, "devUnemployment", s => Run("pretend unemployment", () => m_Elections.DevSetUnemployment(Whole(s)))));
+            AddBinding(new TriggerBinding<string>(kGroup, "devRumour", s => Run("pretend a building changed", () =>
+                m_Actions.DevRumour((CoverageKind)Enum.Parse(typeof(CoverageKind), s.Split(':')[0]), reopen: s.EndsWith(":reopened")))));
             AddBinding(new TriggerBinding<string>(kGroup, "devSetGovernment", s => Run("set government", () => SetGovernment(s))));
             AddBinding(new TriggerBinding(kGroup, "devWatchLatest", () => Run("watch latest election", m_ElectionUI.DevWatchLatest)));
             AddBinding(new TriggerBinding(kGroup, "devWatchCityClock", () => Run("watch by city clock", m_ElectionUI.DevWatchCityClock)));
@@ -78,7 +96,7 @@ namespace ElectionAtlas.Dev
             AddBinding(new TriggerBinding(kGroup, "devDayAutoWaves", () => Run("set wave size", () => m_ElectionUI.DevReplayWave(0))));
             // The argument is minutes after midnight, for example "1135" for 18:55.
             AddBinding(new TriggerBinding<string>(kGroup, "devDayClock", m => Run("jump the Election Day clock",
-                () => m_ElectionUI.DevJumpClock(int.Parse(m, System.Globalization.CultureInfo.InvariantCulture) / 60.0))));
+                () => m_ElectionUI.DevJumpClock(Whole(m) / 60.0))));
 
             Mod.Log.Info("[dev] developer commands registered");
         }
@@ -98,6 +116,8 @@ namespace ElectionAtlas.Dev
         }
 
         // ---------------------------------------------------------------- commands
+
+        private static int Whole(string number) => int.Parse(number, System.Globalization.CultureInfo.InvariantCulture);
 
         private string SpikeReport()
         {
@@ -154,12 +174,15 @@ namespace ElectionAtlas.Dev
             const int slice = 1024; // ElectionSystem.kSliceHouseholds
             var table = m_Reader.ReadAll(out _, out _); // warm-up
             var full = new double[runs];
+            var withApproval = new double[runs];
             var sw = new System.Diagnostics.Stopwatch();
             for (int i = 0; i < runs; i++)
             {
                 sw.Restart(); m_Reader.ReadAll(out _, out _); full[i] = sw.Elapsed.TotalMilliseconds;
+                sw.Restart(); m_Reader.ReadAll(out _, out _, approval: m_Elections.ApprovalRead(interim: true)); withApproval[i] = sw.Elapsed.TotalMilliseconds;
             }
             Array.Sort(full);
+            Array.Sort(withApproval);
             double fullMs = full[runs / 2];
             int households = m_Reader.Stats.Households;
             int slices = Math.Max(1, (households + slice - 1) / slice);
@@ -181,6 +204,7 @@ namespace ElectionAtlas.Dev
             {
                 $"Benchmark on {households:N0} households / {table.TotalVoters:N0} voters (Burst code: {(m_Reader.LastReadUsedBurst ? "yes" : "NO, managed fallback")}).",
                 $"Full read on the calling thread, median of {runs}: {fullMs:0.00} ms ({fullMs * 1000.0 / Math.Max(1, households):0.00} µs/household; min {full[0]:0.00} ms).",
+                $"The same read with what approval needs: {withApproval[runs / 2]:0.00} ms{(ElectionSystem.ApprovalEnabled ? "" : " (the option is off, so it's the same read)")}.",
                 $"Monthly census: {slices} slices of {slice} households, ~{sliceMs:0.000} ms each on a worker thread; main thread only schedules them.",
                 $"Model on {table.Groups.Count:N0} groups, median: election {election[runs / 2]:0.00} ms, poll {poll[runs / 2]:0.00} ms.",
             };

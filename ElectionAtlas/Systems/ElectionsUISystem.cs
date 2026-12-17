@@ -253,7 +253,7 @@ namespace ElectionAtlas.Systems
             int now = m_Elections.NowMonth;
             var parties = m_Elections.CurrentParties();
             var governing = parties.FirstOrDefault(p => p.Id == ledger.GoverningPartyId);
-            var poll = ledger.Polls.Latest;
+            var poll = m_Elections.CurrentPoll;
 
             w.TypeBegin("ElectionAtlas.CityOverview");
             w.Prop("cityName", m_Elections.CityName);
@@ -284,6 +284,9 @@ namespace ElectionAtlas.Systems
                 w.TypeBegin("ElectionAtlas.Poll");
                 w.Prop("month", poll.MonthIndex);
                 w.Prop("approval", poll.Approval);
+                w.Prop("interim", m_Elections.Interim != null);
+                w.PropertyName("terms");
+                if (ElectionSystem.ApprovalEnabled) w.ApprovalTerms(poll.Terms); else w.WriteNull();
                 w.PropertyName("intention");
                 w.Intention(poll, parties);
                 w.TypeEnd();
@@ -300,13 +303,13 @@ namespace ElectionAtlas.Systems
             var archive = ledger.Archive;
             int index = archive.Count == 0 ? -1 : m_ElectionIndex < 0 ? archive.Count - 1 : Math.Min(m_ElectionIndex, archive.Count - 1);
             var s = index >= 0 ? archive[index] : null;
-            var districts = DistrictViews.ForElection(ledger, s, m_Elections.Profiles); // empty when there's no election
+            var districts = DistrictViews.ForElection(ledger, s, m_Elections.Profiles, m_Elections.CurrentPoll); // empty when there's no election
 
             // Same properties whether or not there's an election (see the rule in UiWriters).
             w.TypeBegin("ElectionAtlas.Districts");
             w.Prop("count", archive.Count);
             w.Prop("index", index);
-            w.Prop("approvalMonth", ledger.Polls.Latest?.MonthIndex ?? -1);
+            w.Prop("approvalMonth", m_Elections.CurrentPoll?.MonthIndex ?? -1);
             w.ElectionFields(s);
             w.PropertyName("districts");
             w.ArrayBegin((uint)districts.Count);

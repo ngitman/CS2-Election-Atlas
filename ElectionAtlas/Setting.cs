@@ -58,6 +58,13 @@ namespace ElectionAtlas
         [SettingsUISection(kSection, kRulesGroup)]
         public PlaceEffects PlaceEffects { get; set; }
 
+        /// <summary>Whether approval (and so votes) reacts to what the government does and how the city is doing. Defaults to on.</summary>
+        [SettingsUISection(kSection, kRulesGroup)]
+        public bool GovernmentActions { get; set; }
+
+        [SettingsUISection(kSection, kRulesGroup)]
+        public ActionSensitivity ActionSensitivity { get; set; }
+
         /// <summary>
         /// The default party lineup for new cities and for saves from before per-city lineups (format v4); each city
         /// keeps its own in its save (ElectionLedger.Parties). Its name is from when this was the only lineup, so the
@@ -116,6 +123,8 @@ namespace ElectionAtlas
             GoverningRule = GoverningRule.PopularVote;
             TurnoutPreset = TurnoutPreset.UsGeneral;
             PlaceEffects = PlaceEffects.On;
+            GovernmentActions = true;
+            ActionSensitivity = ActionSensitivity.Normal;
             CustomPartyLineup = null;
             SaveElectionData = true;
 #if DEV_TOOLS

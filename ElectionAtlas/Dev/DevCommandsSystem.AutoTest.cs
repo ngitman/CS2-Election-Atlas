@@ -6,9 +6,12 @@ using System.Diagnostics;
 using System.Linq;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Systems;
 using Game;
+using Game.City;
 using Game.SceneFlow;
+using Game.Simulation;
 
 namespace ElectionAtlas.Dev
 {
@@ -105,6 +108,7 @@ namespace ElectionAtlas.Dev
             Enqueue("census", flag.Wants("census"), CheckCensus);
             Enqueue("poll", flag.Wants("poll"), CheckPoll);
             Enqueue("election", flag.Wants("election"), CheckElection);
+            Enqueue("approval", flag.Wants("approval"), CheckApproval);
             Enqueue("replay", flag.Wants("replay"), CheckReplay);
             Enqueue("live", flag.Wants("live"), CheckLive);
             Enqueue("map", flag.Wants("map"), CheckMap);
@@ -341,8 +345,14 @@ namespace ElectionAtlas.Dev
             Expect(inRange, "a voter group points outside the district list");
             Expect(m_Reader.LastReadUsedBurst, "the read fell back to managed code (Burst code didn't run)");
             Expect(table.TotalVoters > 0, "the city has no voting-age residents; load a city with residents");
+
+            // The game also counts the homeless, so the two never match exactly; missing a quarter means a whole kind of household is skipped.
+            var stats = m_Reader.Stats;
+            long residents = (long)stats.Children + stats.Teens + stats.Adults + stats.Elderly;
+            int population = EntityManager.GetComponentData<Population>(World.GetExistingSystemManaged<CitySystem>().City).m_Population;
+            Expect(residents * 4 >= population * 3L, $"the census found {residents:N0} residents in homes, but the city's population is {population:N0}");
             Note($"{table.TotalVoters:N0} voters in {table.Groups.Count:N0} groups and {districts.Count(d => d.IsSeat)} districts; " +
-                $"{m_Reader.Stats.Households:N0} households read in {ms:0.0} ms with Burst");
+                $"{stats.Households:N0} households, {residents:N0} residents of the city's {population:N0}, read in {ms:0.0} ms with Burst");
             yield break;
         }
 
@@ -377,6 +387,84 @@ namespace ElectionAtlas.Dev
             Note(latest != null && latest.MonthIndex > now
                 ? $"{status} (not added to the history: its latest poll, {ElectionSchedule.Format(latest.MonthIndex)}, is dated after today)"
                 : status);
+        }
+
+        /// <summary>The government's record: a tax rise, a budget cut, unemployment and a closed clinic each lower approval for
+        /// their own reason, the decisions survive a save, and the tax and the budget are put back.</summary>
+        private IEnumerator CheckApproval()
+        {
+            if (!ElectionSystem.ApprovalEnabled)
+            {
+                Skip("\"Government actions affect approval\" is off in Options");
+                yield break;
+            }
+            m_DataChanged = true;
+            m_Elections.RunPollNow();
+            if (string.IsNullOrEmpty(m_Elections.Ledger.GoverningPartyId))
+            {
+                Skip("nobody governs, so nobody can be blamed (run it with the election check)");
+                yield break;
+            }
+
+            int tax = m_Actions.DevResidentialTax, budget = m_Actions.DevBudget(BudgetKind.HealthcareAndDeathcare);
+            m_Elections.DevClearActions();
+            var start = m_Elections.Interim;
+            if (start == null)
+            {
+                Fail("no interim poll after a poll");
+                yield break;
+            }
+            var unemployment = m_Elections.DevUnemploymentRate();
+            Expect(unemployment.Plausible, $"voters see {unemployment.Rate:0.0}% unemployment, but many of them are out of work: the game hadn't counted yet");
+            string changes = $"approval {start.Approval:0.0} with {unemployment.Rate:0.0}% unemployment";
+            try
+            {
+                m_Actions.DevSetResidentialTax(tax + 2);
+                var taxed = m_Elections.Interim;
+                Expect(m_Elections.Ledger.Approval.Actions.Count > 0, "a tax rise wasn't noticed");
+                Expect(taxed.Terms.Tax < 0f && taxed.Approval < start.Approval, $"a tax rise moved approval {start.Approval:0.00} to {taxed.Approval:0.00}, tax {taxed.Terms.Tax:0.00}");
+                changes += $", tax +2: {taxed.Approval:0.0}";
+
+                if (budget > 50)
+                {
+                    m_Actions.DevSetBudget(BudgetKind.HealthcareAndDeathcare, budget - 25);
+                    var cut = m_Elections.Interim;
+                    Expect(cut.Terms.Budget < 0f && cut.Approval < taxed.Approval, $"a health budget cut moved approval {taxed.Approval:0.00} to {cut.Approval:0.00}, budget {cut.Terms.Budget:0.00}");
+                    changes += $", health budget -{budget - m_Actions.DevBudget(BudgetKind.HealthcareAndDeathcare)}: {cut.Approval:0.0}";
+                }
+
+                float before = m_Elections.Interim.Terms.Unemployment;
+                m_Elections.DevSetUnemployment(5f);
+                Expect(m_Elections.Interim.Terms.Unemployment < before, $"unemployment +5 moved its points {before:0.00} to {m_Elections.Interim.Terms.Unemployment:0.00}");
+                changes += $", unemployment +5: {m_Elections.Interim.Approval:0.0}";
+
+                string closure = m_Actions.DevRumour(CoverageKind.Healthcare, reopen: false);
+                if (m_Elections.Ledger.Approval.Actions.Actions.Any(a => a.Kind == ActionKind.Closure))
+                {
+                    m_Elections.RunPollNow(); // a full read: the homes around it have to be counted
+                    var poll = m_Elections.LatestPoll;
+                    Expect(poll.Terms.Buildings < 0f, $"a closed clinic moved approval by {poll.Terms.Buildings:0.000}: {closure}");
+                    Expect(poll.Districts.All(d => d.Approval >= 0f && d.Approval <= 100f && !float.IsNaN(d.Terms.Total)), "a district's approval isn't a number from 0 to 100");
+                    changes += $", clinic closed: {poll.Approval:0.0}";
+                }
+
+                var saved = SaveRoundTrip.Run(World.GetExistingSystemManaged<ElectionStoreSystem>(), m_Elections);
+                if (saved.Ledger != null)
+                {
+                    Expect(saved.BytesRead == saved.Bytes, $"the reader used {saved.BytesRead:N0} of {saved.Bytes:N0} bytes");
+                    foreach (string difference in SaveRoundTrip.Differences(m_Elections.Ledger, m_Elections.CurrentParties(), saved))
+                        Fail($"differs after loading: {difference}");
+                }
+            }
+            finally
+            {
+                m_Elections.DevSetUnemployment(0f);
+                m_Actions.DevSetResidentialTax(tax);
+                if (budget > 50) m_Actions.DevSetBudget(BudgetKind.HealthcareAndDeathcare, budget);
+                m_Elections.DevClearActions();
+            }
+            Expect(m_Actions.DevResidentialTax == tax && m_Actions.DevBudget(BudgetKind.HealthcareAndDeathcare) == budget, "the tax or the health budget wasn't put back");
+            Note(changes + "; all put back");
         }
 
         /// <summary>"Run election": one new election in the archive whose numbers hold together, colored by its winners.</summary>

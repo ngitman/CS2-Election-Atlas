@@ -57,7 +57,7 @@ const CityElectionsPanel = () => {
           <DistrictsTab d={districts} openId={districtId} onOpen={(id) => setDistrictId(id === districtId ? null : id)} />
         ) : null}
         {tab === "history" ? <HistoryTab h={history} shownIndex={districts?.index} onShow={() => setTab("districts")} /> : null}
-        {tab === "polls" ? <PollsTab p={polls} /> : null}
+        {tab === "polls" ? <PollsTab p={polls} poll={overview?.poll ?? null} /> : null}
         <div style={{ display: tab === "parties" ? undefined : "none" }}>
           <PartiesTab governingId={overview?.governing?.id} />
         </div>

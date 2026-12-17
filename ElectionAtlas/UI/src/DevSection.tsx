@@ -79,6 +79,24 @@ export const DevWindow = ({ replay, onClose }: { replay: boolean; onClose: () =>
                 <Cmd label="Export precinct inputs" command="devExportPrecincts" />
                 <Cmd label="Road fingerprint" command="devRoadFingerprint" />
               </Group>
+              <Group title="Approval: government actions">
+                <Cmd label="Approval breakdown" command="devApprovalBreakdown" />
+                <Cmd label="Remembered decisions" command="devApprovalActions" />
+                <Cmd label="Raw inputs" command="devApprovalInputs" />
+                <Cmd label="Forget decisions" command="devApprovalClear" />
+                <Cmd label="Health budget -25" command="devBudget" arg="HealthcareAndDeathcare:-25" />
+                <Cmd label="Health budget +25" command="devBudget" arg="HealthcareAndDeathcare:25" />
+                <Cmd label="Education budget -25" command="devBudget" arg="Education:-25" />
+                <Cmd label="Education budget +25" command="devBudget" arg="Education:25" />
+                <Cmd label="Home tax +2" command="devHomeTax" arg="2" />
+                <Cmd label="Home tax -2" command="devHomeTax" arg="-2" />
+                <Cmd label="Unemployment +5" command="devUnemployment" arg="5" />
+                <Cmd label="Real unemployment" command="devUnemployment" arg="0" />
+                <Cmd label="Nearest clinic: closed" command="devRumour" arg="Healthcare:closed" />
+                <Cmd label="Nearest clinic: reopened" command="devRumour" arg="Healthcare:reopened" />
+                <Cmd label="Nearest school: closed" command="devRumour" arg="Education:closed" />
+                <Cmd label="Nearest school: reopened" command="devRumour" arg="Education:reopened" />
+              </Group>
               <Group title="Precinct map">
                 <Cmd label="Preview precinct map" command="devPrecinctPreview" />
                 <Cmd label="Clear precinct map" command="devPrecinctClear" />

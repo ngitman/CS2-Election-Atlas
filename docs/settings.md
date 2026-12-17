@@ -17,6 +17,8 @@ In **Options → Election Atlas**:
 | Who governs | Popular vote · Most districts (a tie goes to the popular vote) |
 | Turnout preset | US general (~65%) · US municipal (~25%) · UK general (~67%) · Nordic (~80%) |
 | Where voters live | Shapes the vote · Ignored (only age, education, wealth and job count) |
+| Government actions affect approval | On · Off. Off: approval follows happiness and the City Hall only. |
+| How strongly voters react | Normal · Mild (half) · Strong (half as much again) |
 | **Saving** | |
 | Save election data in the city | On · Off. Applies the next time you save. |
 

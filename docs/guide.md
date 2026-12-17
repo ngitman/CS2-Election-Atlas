@@ -12,6 +12,7 @@ Everything starts from the **Elections** panel: open it with the button in the t
 - [Monthly polls](#monthly-polls)
 - [Party editor](#party-editor)
 - [Keeping City Hall running](#keeping-city-hall-running)
+- [Government decisions](#government-decisions)
 
 ## Your first election
 
@@ -27,7 +28,7 @@ After that the city votes every 1, 2 or 4 in-game years. Elections don't change 
 | --- | --- |
 | Districts | The selected election's result: who governs and why, then every district's winner, votes, margin, turnout and approval. Click a district for details. **View on map** and **Watch Election Day** start here. |
 | History | Past elections. Open one to see its districts, or watch its Election Day again. |
-| Polls | Monthly voting intention and approval of the government. |
+| Polls | Monthly voting intention and approval of the government, and what moves approval most right now. |
 | Parties | The party editor for this city. |
 
 The strip at the top shows the governing party, the next election date, and warnings about the City Hall.
@@ -56,7 +57,7 @@ Elections held with version 1.0.1 or later save their precinct shapes and result
 
 ## Monthly polls
 
-Between elections, a poll each month shows voting intention among all voting-age residents and approval of the governing party, per district and citywide. Approval follows the game's own happiness.
+Between elections, a poll each month shows voting intention among all voting-age residents and approval of the governing party, per district and citywide. Approval follows the game's own happiness, the state of the City Hall and [what the government does](#government-decisions).
 
 ## Party editor
 
@@ -69,3 +70,9 @@ Each city keeps its own party names, colors and political positions in its save,
 If the City Hall is shut down or working poorly, the governing party loses approval and votes. Voters react unevenly: those torn between it and a rival switch, its loyal base mostly stays home instead, and its opponents turn out a little more. Its strongholds tend to hold, while swing districts move most.
 
 If the City Hall is lost, elections pause until you rebuild it (you can turn this off). Past results are kept.
+
+## Government decisions
+
+Budget cuts, tax and fee rises, and closed service buildings cost the governing party approval and votes; the reverse earns some back. Residents also hold it responsible for unemployment, lost services, rising rent, longer commutes and homelessness.
+
+Those who rely on a service, live near the building or pay the tax react most, and memories fade over a few months. A poll shows the reaction within moments of a decision. You can tone it down or turn it off in the [settings](settings.md).

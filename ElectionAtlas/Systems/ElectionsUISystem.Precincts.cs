@@ -11,6 +11,7 @@ namespace ElectionAtlas.Systems
     {
         private ElectionMapSystem m_Map;
         private RawValueBinding m_PrecinctMapBinding;
+        /// <summary>The player's choice of layer, kept while they switch elections; one without precincts shows districts.</summary>
         private bool m_ShowPrecincts;
         private ElectionSnapshot m_PrecinctElection;
         private PrecinctMapPreview m_ElectionPrecinctMap;
@@ -57,7 +58,6 @@ namespace ElectionAtlas.Systems
 #endif
             if (map == m_Map.PrecinctPreview) return;
             m_Map.SetPrecinctPreview(map);
-            m_ShowPrecincts = false;
             m_PrecinctMapBinding.Update();
         }
 

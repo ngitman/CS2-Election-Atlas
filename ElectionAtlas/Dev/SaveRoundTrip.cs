@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Systems;
 using Unity.Collections;
 using BinaryReader = Colossal.Serialization.Entities.BinaryReader;
@@ -15,8 +16,8 @@ namespace ElectionAtlas.Dev
 {
     /// <summary>
     /// Dev builds only. Saves the election data into memory with the game's own binary writer and reads it back with its
-    /// binary reader, through ElectionStoreSystem's real Serialize and read code, as a save and a load would. District
-    /// entities go through entity tables the way a save file maps them (BinaryWriter writes table[entity.Index].Index,
+    /// binary reader, through ElectionStoreSystem's real Serialize and read code, as a save and a load would. District and
+    /// building entities go through entity tables the way a save file maps them (BinaryWriter writes table[entity.Index].Index,
     /// BinaryReader looks the number up in its table). Nothing touches the disk or the loaded save.
     /// </summary>
     internal static class SaveRoundTrip
@@ -29,21 +30,31 @@ namespace ElectionAtlas.Dev
             public int BytesRead;
             /// <summary>The ids of the districts that exist now; any other id comes back as a dissolved district's.</summary>
             public HashSet<long> CurrentIds;
+            /// <summary>The buildings in the government's record that still exist; any other comes back as none.</summary>
+            public HashSet<long> CurrentBuildings;
         }
 
         public static Result Run(ElectionStoreSystem store, ElectionSystem elections)
         {
             using (var districts = elections.DistrictEntities(Allocator.Temp))
             {
+                // Every entity the election data mentions and that exists, as the game's own save would list them.
+                var entities = new List<Entity>();
+                foreach (var e in districts) entities.Add(e);
+                var currentBuildings = new HashSet<long>();
+                foreach (var action in elections.Ledger.Approval.Actions.Actions)
+                    if (action.IsLocal && elections.EntityManager.Exists(DistrictKey.ToEntity(action.Building)) && currentBuildings.Add(action.Building))
+                        entities.Add(DistrictKey.ToEntity(action.Building));
+
                 int maxIndex = 0;
-                foreach (var e in districts) maxIndex = Math.Max(maxIndex, e.Index);
+                foreach (var e in entities) maxIndex = Math.Max(maxIndex, e.Index);
                 // Save side: live entity index -> its number in the save. Load side: number -> the (same) live entity.
                 var saveTable = new NativeArray<Entity>(maxIndex + 1, Allocator.Temp);
-                var loadTable = new NativeArray<Entity>(Math.Max(1, districts.Length), Allocator.Temp);
-                for (int i = 0; i < districts.Length; i++)
+                var loadTable = new NativeArray<Entity>(entities.Count + 1, Allocator.Temp); // 0 is "no entity"
+                for (int i = 0; i < entities.Count; i++)
                 {
-                    saveTable[districts[i].Index] = new Entity { Index = i, Version = districts[i].Version };
-                    loadTable[i] = districts[i];
+                    saveTable[entities[i].Index] = new Entity { Index = i + 1, Version = entities[i].Version };
+                    loadTable[i + 1] = entities[i];
                 }
 
                 var currentIds = new HashSet<long>();
@@ -60,7 +71,7 @@ namespace ElectionAtlas.Dev
                     var reader = new BinaryReader();
                     reader.Initialize(new Context(Purpose.LoadGame, Game.Version.current, Colossal.Hash128.Empty), buffer.AsArray(), position, loadTable);
                     var ledger = ElectionStoreSystem.DevRead(reader);
-                    return new Result { Ledger = ledger, Bytes = buffer.Length, BytesRead = position.Value, CurrentIds = currentIds };
+                    return new Result { Ledger = ledger, Bytes = buffer.Length, BytesRead = position.Value, CurrentIds = currentIds, CurrentBuildings = currentBuildings };
                 }
                 finally
                 {
@@ -148,8 +159,27 @@ namespace ElectionAtlas.Dev
                     a.Intention.Length == b.Intention.Length && a.PartyIds.Length == b.PartyIds.Length;
                 for (int k = 0; same && k < a.Intention.Length; k++) same = a.Intention[k] == b.Intention[k];
                 for (int k = 0; same && k < a.PartyIds.Length; k++) same = a.PartyIds[k] == b.PartyIds[k];
+                for (int t = 0; same && t < TermBreakdown.Count; t++) same = a.Terms[t] == b.Terms[t];
                 Expect(same, $"poll {ElectionSchedule.Format(a.MonthIndex)}");
             }
+
+            var decisions = live.Approval.Actions.Actions;
+            var decisionsBack = loaded.Approval.Actions.Actions;
+            Expect(decisions.Count == decisionsBack.Count, $"{decisionsBack.Count} government decisions (live {decisions.Count})");
+            for (int i = 0; i < Math.Min(decisions.Count, decisionsBack.Count); i++)
+            {
+                var a = decisions[i];
+                var b = decisionsBack[i];
+                Expect(a.Kind == b.Kind && a.Key == b.Key && a.Delta == b.Delta && a.Time == b.Time && a.X == b.X && a.Z == b.Z && a.Range == b.Range &&
+                    b.Building == (saved.CurrentBuildings.Contains(a.Building) ? a.Building : 0), $"government decision {i + 1} ({ElectionSystem.Describe(a)})");
+            }
+            var levers = live.Approval.Levers.Settled;
+            var leversBack = loaded.Approval.Levers.Settled;
+            Expect(levers == null ? leversBack == null : leversBack != null && levers.SequenceEqual(leversBack), "budgets, taxes and fees");
+            var grid = live.Approval.References;
+            var gridBack = loaded.Approval.References;
+            Expect(grid == null ? gridBack == null : gridBack != null && grid.Width == gridBack.Width && grid.Height == gridBack.Height &&
+                grid.Time == gridBack.Time && grid.Values.SequenceEqual(gridBack.Values), "what people are used to per map cell");
             return diffs;
         }
     }

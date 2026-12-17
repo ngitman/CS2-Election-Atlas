@@ -44,6 +44,19 @@ export interface ElectionSummary {
   parties: PartyInfo[];
 }
 
+/** Points of approval each cause adds or takes away, citywide. */
+export interface ApprovalTerms {
+  unemployment: number;
+  budget: number;
+  tax: number;
+  fees: number;
+  buildings: number;
+  coverage: number;
+  rent: number;
+  commute: number;
+  homelessness: number;
+}
+
 export interface Overview {
   cityName?: string | null;
   loadedSaveName?: string | null;
@@ -61,7 +74,8 @@ export interface Overview {
   devMonthOffset: number;
   governing: PartyInfo | null;
   parties: PartyInfo[];
-  poll: { month: number; approval: number; intention: number[] } | null;
+  /** The latest month's poll, or an interim one after a decision (never recorded). terms: null when the player switched them off. */
+  poll: { month: number; approval: number; interim: boolean; terms: ApprovalTerms | null; intention: number[] } | null;
 }
 
 export interface DistrictView {
