@@ -270,6 +270,7 @@ namespace ElectionAtlas.Systems
             w.Prop("elections", ledger.Archive.Count);
             w.Prop("reading", m_Elections.IsCountingElection);
             w.Prop("devMonthOffset", m_Elections.DevMonthOffset);
+            w.Prop("newerSaveFormat", m_Elections.NewerSave?.Version ?? 0);
 
             w.PropertyName("governing");
             if (governing != null) w.Party(governing.Id, governing.Name, governing.Color);

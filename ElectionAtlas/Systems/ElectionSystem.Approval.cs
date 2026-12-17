@@ -21,15 +21,15 @@ namespace ElectionAtlas.Systems
         private const double kInterimInterval = 1 / 64.0;
 
         private CountHouseholdDataSystem m_HouseholdCounts;
-        private readonly CityRates m_Rates = new CityRates();
+        [KeepOnReload] private readonly CityRates m_Rates = new CityRates();
 
         // The voters the last poll counted, kept for interim polls (not saved).
-        private GroupTable m_PollTable;
-        private DistrictInfo[] m_PollDistricts;
+        [KeepOnReload] private GroupTable m_PollTable;
+        [KeepOnReload] private DistrictInfo[] m_PollDistricts;
 
-        private bool m_InterimWanted;   // a building changed since the last census looked
-        private bool m_InterimOnFinish; // the running read's aggregate has seen it
-        private bool m_ReadIsInterim;   // the running read is only for that
+        [KeepOnReload] private bool m_InterimWanted;   // a building changed since the last census looked
+        [KeepOnReload] private bool m_InterimOnFinish; // the running read's aggregate has seen it
+        private bool m_ReadIsInterim;                  // the running read is only for that
         private double m_LastInterim = double.NegativeInfinity;
 
         /// <summary>The poll as it stands after the government's latest decision; null when the month's poll says it all. Never saved.</summary>
@@ -39,7 +39,7 @@ namespace ElectionAtlas.Systems
             private set => m_Interim = value;
         }
 
-        private PollRecord m_Interim;
+        [KeepOnReload] private PollRecord m_Interim;
 
         /// <summary>How the city feels now: the interim poll while there is one, otherwise the latest month's.</summary>
         public PollRecord CurrentPoll => Interim ?? Ledger.Polls.Latest;
@@ -54,7 +54,7 @@ namespace ElectionAtlas.Systems
         internal double NowInMonths => NowMonth + (double)MonthProgress;
 
         /// <summary>Dev builds: percent added to the unemployment rate voters react to.</summary>
-        internal float DevUnemployment { get; set; }
+        [KeepOnReload] internal float DevUnemployment { get; set; }
 
         private static float Sensitivity
         {
@@ -122,7 +122,7 @@ namespace ElectionAtlas.Systems
                 case ActionKind.ResidentialTax: return $"residential tax at education level {action.Key} {action.Delta:+0;-0} points";
                 case ActionKind.BusinessTax: return $"{(JobSector)action.Key} tax {action.Delta:+0;-0} points";
                 case ActionKind.Fee: return $"{(Reliance)action.Key} fee {action.Delta:+0;-0}% of the default";
-                default: return $"{(Reliance)action.Key} building {action.Building & 0xFFFFFFFFL}: {action.Kind}";
+                default: return $"{(Reliance)action.Key} building at {action.X:0}, {action.Z:0}: {action.Kind}";
             }
         }
 

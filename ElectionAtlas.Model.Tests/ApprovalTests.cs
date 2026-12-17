@@ -217,7 +217,7 @@ namespace ElectionAtlas.Model.Tests
         [Fact]
         public void ASavedLedger_LoadsTheSame_AndRefusesWhatIsNotADecision()
         {
-            var saved = new[] { Budget(BudgetKind.Roads, -20f), new GovernmentAction(ActionKind.Closure, (int)Reliance.School, 0f, 2.25, 77, 10f, -20f, 900f) };
+            var saved = new[] { Budget(BudgetKind.Roads, -20f), new GovernmentAction(ActionKind.Closure, (int)Reliance.School, 0f, 2.25, 10f, -20f, 900f) };
             var ledger = new ActionLedger();
             ledger.Load(saved);
             Assert.Equal(saved, ledger.Actions);
@@ -286,11 +286,11 @@ namespace ElectionAtlas.Model.Tests
         public void Reopening_CancelsThatBuildingsClosure_Only()
         {
             var ledger = new ActionLedger();
-            ledger.Add(new GovernmentAction(ActionKind.Closure, (int)Reliance.Police, 0f, 1, building: 5), W);
-            ledger.Add(new GovernmentAction(ActionKind.Closure, (int)Reliance.Police, 0f, 1, building: 6), W);
-            ledger.Add(new GovernmentAction(ActionKind.Reopening, (int)Reliance.Police, 0f, 2, building: 5), W);
+            ledger.Add(new GovernmentAction(ActionKind.Closure, (int)Reliance.Police, 0f, 1, x: 50f, z: 20f), W);
+            ledger.Add(new GovernmentAction(ActionKind.Closure, (int)Reliance.Police, 0f, 1, x: 50f, z: 60f), W);
+            ledger.Add(new GovernmentAction(ActionKind.Reopening, (int)Reliance.Police, 0f, 2, x: 50f, z: 20f), W);
 
-            Assert.Equal(new[] { (ActionKind.Closure, 6L), (ActionKind.Reopening, 5L) }, ledger.Actions.Select(a => (a.Kind, a.Building)));
+            Assert.Equal(new[] { (ActionKind.Closure, 60f), (ActionKind.Reopening, 20f) }, ledger.Actions.Select(a => (a.Kind, a.Z)));
             Assert.True(W.Points(ledger.Actions[1]) > 0f);
         }
 

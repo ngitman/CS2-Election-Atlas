@@ -300,7 +300,8 @@ namespace ElectionAtlas.Dev
             m_Before = saved;
             if (saved.Ledger == null)
             {
-                Skip("Save election data is off in Options, so a save holds none to compare");
+                Skip(m_Elections.NewerSave != null ? "the city keeps a newer build's election data, which this build can't compare"
+                    : "Save election data is off in Options, so a save holds none to compare");
                 yield break;
             }
             Expect(saved.BytesRead == saved.Bytes, $"the reader used {saved.BytesRead:N0} of {saved.Bytes:N0} bytes");
@@ -764,7 +765,7 @@ namespace ElectionAtlas.Dev
             }
             if (m_Before.Ledger == null)
             {
-                Skip("Save election data is off in Options, so nothing the test added can reach a save");
+                Skip("a save holds none of this build's election data now, so nothing the test added can reach one");
                 yield break;
             }
 

@@ -29,6 +29,9 @@ namespace ElectionAtlas.Systems
     /// The buildings are listed by a Burst job whose result is read at the next update, so the main thread never waits.
     /// Upgrades (buildings with an owner) and buildings without a service area (power, water, garbage, transit) aren't
     /// followed. A building lost to a disaster isn't the government's decision.
+    ///
+    /// After a hot reload the first list of buildings only becomes the new start, so one switched off or on in the few
+    /// seconds before it goes unnoticed. Budgets, taxes and fees are compared with the ledger's, which is carried over.
     /// </summary>
     public partial class GovernmentActionSystem : GameSystemBase
     {
@@ -262,7 +265,7 @@ namespace ElectionAtlas.Systems
         }
 
         private void Add(ActionKind kind, in ServiceBuilding building, double time) => m_Actions.Add(new GovernmentAction(
-            kind, building.Reliance, 0f, time, DistrictKey.Of(building.Building), building.Position.x, building.Position.y, building.Range));
+            kind, building.Reliance, 0f, time, building.Position.x, building.Position.y, building.Range));
 
 #if DEV_TOOLS
         /// <summary>Dev builds: a budget in percent as the game has it; 0 when the city can't set it yet.</summary>

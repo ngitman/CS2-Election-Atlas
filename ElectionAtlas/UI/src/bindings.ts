@@ -72,6 +72,8 @@ export interface Overview {
   elections: number;
   reading: boolean;
   devMonthOffset: number;
+  /** Format of election data from a newer Election Atlas kept in this save; 0 when there's none. */
+  newerSaveFormat: number;
   governing: PartyInfo | null;
   parties: PartyInfo[];
   /** The latest month's poll, or an interim one after a decision (never recorded). terms: null when the player switched them off. */

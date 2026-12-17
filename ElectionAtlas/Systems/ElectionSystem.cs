@@ -59,6 +59,7 @@ namespace ElectionAtlas.Systems
 
         // Format: the save's format version. Districts: its district ids already mapped (v3+), or null to match by name.
         private (Hash128 Source, ElectionLedger Ledger, int Format, DistrictRemap Districts)? m_Restore;
+        private (Hash128 Source, NewerSaveData Data)? m_RestoreNewer;
         private Hash128 m_LoadedSource;
         [KeepOnReload] private bool m_InGame;
         [KeepOnReload] private GovernmentState m_LastGateState;
@@ -80,6 +81,12 @@ namespace ElectionAtlas.Systems
         public bool HasLoadedCity => m_InGame;
         public string CityName => m_InGame ? m_CityConfiguration.cityName : null;
         [KeepOnReload] public string LoadedSaveName { get; private set; }
+
+        /// <summary>
+        /// Election data from a newer Election Atlas in the loaded save, which this build can't read; usually null. While it's
+        /// set, saves write it back unchanged instead of this build's elections, and the panel says so.
+        /// </summary>
+        [KeepOnReload] public NewerSaveData NewerSave { get; private set; }
 
         /// <summary>Bumped whenever something the panel shows changes, so the UI only rebuilds then.</summary>
         [KeepOnReload] public int DataVersion { get; private set; }
@@ -156,6 +163,10 @@ namespace ElectionAtlas.Systems
 
         protected override void OnDestroy()
         {
+#if DEV_TOOLS
+            // A hot reload: the next build's reader takes what people are used to from the ledger, which is carried over.
+            if (m_InGame) Ledger.Approval.References = m_Reader.CopyReferences();
+#endif
             m_Reader?.Dispose();
             base.OnDestroy();
         }
@@ -167,6 +178,14 @@ namespace ElectionAtlas.Systems
         public void RestoreFromSave(Context context, ElectionLedger ledger, int format, DistrictRemap districts)
         {
             m_Restore = ledger != null && context.purpose == Purpose.LoadGame ? (context.instigatorGuid, ledger, format, districts) : null;
+            m_RestoreNewer = null;
+        }
+
+        /// <summary>Stage election data from a newer build for the save asset the game is reading; the city itself starts with none.</summary>
+        public void KeepNewerSave(Context context, NewerSaveData data)
+        {
+            m_Restore = null;
+            m_RestoreNewer = data != null && context.purpose == Purpose.LoadGame ? (context.instigatorGuid, data) : null;
         }
 
         /// <summary>Called by ElectionStoreSystem when the game saves.</summary>
@@ -183,6 +202,8 @@ namespace ElectionAtlas.Systems
             base.OnGamePreload(purpose, mode);
             m_InGame = false;
             m_Restore = null;
+            m_RestoreNewer = null;
+            NewerSave = null;
             m_LoadedSource = Hash128.Empty;
             LoadedSaveName = null;
             Ledger = new ElectionLedger();
@@ -214,12 +235,17 @@ namespace ElectionAtlas.Systems
             if (m_InGame && mode == GameMode.Game)
             {
                 // No preload came first, so this is a hot reload replaying the load of the city that is already open.
+                m_Reader.LoadReferences(Ledger.Approval.References);
+                m_InterimWanted |= m_InterimOnFinish; // the census that had seen the change went with the old reader
+                m_InterimOnFinish = false;
                 Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s)" +
                     (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : ""));
                 return;
             }
             m_InGame = mode == GameMode.Game;
             bool loadedSave = m_InGame && purpose == Purpose.LoadGame && m_LoadedSource != Hash128.Empty;
+            if (loadedSave && m_RestoreNewer.HasValue && m_RestoreNewer.Value.Source == m_LoadedSource) NewerSave = m_RestoreNewer.Value.Data;
+            m_RestoreNewer = null;
             var restore = m_Restore;
             m_Restore = null;
             bool restored = loadedSave && restore.HasValue && restore.Value.Source == m_LoadedSource;

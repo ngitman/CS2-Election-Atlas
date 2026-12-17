@@ -52,15 +52,14 @@ namespace ElectionAtlas.Model.Approval
     public readonly struct GovernmentAction
     {
         /// <param name="time">When, in months (<see cref="ElectionSchedule.MonthIndex"/> plus how far the month has run).</param>
-        /// <param name="building">The building's id, for closures: reopening the same one cancels the closure.</param>
+        /// <param name="x">Where the building stands, with <paramref name="z"/>: reopening one there cancels its closure.</param>
         /// <param name="range">How far the building's service reaches, in metres.</param>
-        public GovernmentAction(ActionKind kind, int key, float delta, double time, long building = 0, float x = 0f, float z = 0f, float range = 0f)
+        public GovernmentAction(ActionKind kind, int key, float delta, double time, float x = 0f, float z = 0f, float range = 0f)
         {
             Kind = kind;
             Key = key;
             Delta = delta;
             Time = time;
-            Building = building;
             X = x;
             Z = z;
             Range = range;
@@ -70,7 +69,6 @@ namespace ElectionAtlas.Model.Approval
         public readonly int Key;
         public readonly float Delta;
         public readonly double Time;
-        public readonly long Building;
         public readonly float X, Z, Range;
 
         /// <summary>Whether it reaches only the homes around a building.</summary>
@@ -108,13 +106,13 @@ namespace ElectionAtlas.Model.Approval
         public IReadOnlyList<GovernmentAction> Actions => m_Actions;
         public int Count => m_Actions.Count;
 
-        /// <summary>Records a decision. A reopening first cancels what is left of that building's closure. When the ledger is
+        /// <summary>Records a decision. A reopening first cancels what is left of the closure in the same place. When the ledger is
         /// full, the decision with the least effect left makes room.</summary>
         public void Add(GovernmentAction action, ApprovalWeights weights)
         {
             if (weights == null) throw new ArgumentNullException(nameof(weights));
             if (action.Kind == ActionKind.Reopening)
-                m_Actions.RemoveAll(a => a.Kind == ActionKind.Closure && a.Building == action.Building);
+                m_Actions.RemoveAll(a => a.Kind == ActionKind.Closure && a.X == action.X && a.Z == action.Z);
 
             m_Actions.Add(action);
             if (m_Actions.Count <= Capacity) return;
