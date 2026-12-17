@@ -238,8 +238,8 @@ namespace ElectionAtlas.Systems
                 m_Reader.LoadReferences(Ledger.Approval.References);
                 m_InterimWanted |= m_InterimOnFinish; // the census that had seen the change went with the old reader
                 m_InterimOnFinish = false;
-                Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s)" +
-                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : ""));
+                Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s), {Ledger.Approval.Actions.Count} remembered decision(s)" +
+                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : "") + (m_InterimWanted ? "; an early poll is still due" : ""));
                 return;
             }
             m_InGame = mode == GameMode.Game;

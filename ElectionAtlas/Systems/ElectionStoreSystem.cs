@@ -196,7 +196,7 @@ namespace ElectionAtlas.Systems
                 m_Elections.RestoreFromSave(reader.context, null, 0, null);
             }
 
-            // The game checks that the whole block was read, and fails the load when it wasn't.
+            // The game checks that the whole block was read, and reports an error when it wasn't.
             block?.SkipToEnd();
         }
 
