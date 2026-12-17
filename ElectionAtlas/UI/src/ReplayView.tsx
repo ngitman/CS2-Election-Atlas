@@ -2,7 +2,7 @@ import React from "react";
 import { trigger } from "cs2/api";
 import { Scrollable } from "cs2/ui";
 import { ElectionDayReplay, GROUP } from "./bindings";
-import { clock, count, monthLabel, pct } from "./format";
+import { count, hourOfDay, monthLabel, pct, POLLS_CLOSE, POLLS_OPEN } from "./format";
 import { Dot, StackBar } from "./parts";
 
 export const ReplayView = ({ r, map = false, onResults }: { r: ElectionDayReplay; map?: boolean; onResults: () => void }) => {
@@ -13,8 +13,14 @@ export const ReplayView = ({ r, map = false, onResults }: { r: ElectionDayReplay
   const ranked = r.parties.map((party, index) => ({ party, index }))
     .sort((a, b) => (b.party.votes ?? 0) - (a.party.votes ?? 0) || a.index - b.index)
     .map(({ party }) => party);
-  const polls = r.beforePolls ? "Opens at 07:00" : r.voting ? "Polls open" : "Polls closed";
-  const headline = r.finished ? "Final result" : `${clock(r.hour)} · ${polls}`;
+  // Say what comes next rather than the hour: the panel only updates on the hour, so a clock would lag the HUD's.
+  const headline = r.finished ? "Final result"
+    : r.beforePolls ? `Polls open at ${hourOfDay(POLLS_OPEN)}`
+    : r.voting ? `Polls close at ${hourOfDay(POLLS_CLOSE)}`
+    : r.live ? "Polls closed · Counting until midnight" : "Polls closed · Counting";
+  // While voting, ballots are the total at the top of r.hour on the city clock (or the replay's hour).
+  const ballots = r.beforePolls ? "No ballots cast yet"
+    : r.voting ? `${count(r.ballots)} ballots cast by ${hourOfDay(r.hour)}` : `${count(r.ballots)} ballots cast`;
   const wave = r.wave.join(", ");
   const report = r.finished ? "Count complete" : wave ? `Reporting · ${wave}` : "Awaiting district returns";
   const leaderLabel = leader
@@ -26,7 +32,7 @@ export const ReplayView = ({ r, map = false, onResults }: { r: ElectionDayReplay
       <div className="ea-muted ea-small ea-ellipsis">{`${r.sample ? "Sample election" : `Election ${r.number}`} · ${monthLabel(r.month)}${r.live ? " · City clock" : ""}`}</div>
       <div className="ea-day__title">{headline}</div>
       <div className="ea-day__line">
-        <span className="ea-ellipsis">{`${count(r.ballots)} ballots cast`}</span>
+        <span className="ea-ellipsis" title={ballots}>{ballots}</span>
         <span className="ea-bold ea-nowrap">{`${pct(r.turnout)} turnout`}</span>
       </div>
       <div className="ea-day__line">

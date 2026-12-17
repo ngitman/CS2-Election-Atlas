@@ -116,8 +116,18 @@ namespace ElectionAtlas.Systems
 
         public bool IsReading => m_Reader != null && m_Reader.InProgress;
         public bool IsCountingElection => IsReading && m_PendingElection;
-        // The HUD clock uses elapsed simulation frames. The lighting clock can include a time-of-day offset.
-        internal uint CityClockTicks => m_Simulation.frameIndex - m_TimeDataQuery.GetSingleton<TimeData>().m_FirstFrame;
+        /// <summary>
+        /// The city clock as the HUD shows it, in ticks from midnight of the city's first day: frames since the city
+        /// began plus the time of day it began at (see <see cref="CityClock"/>).
+        /// </summary>
+        internal uint CityClockTicks
+        {
+            get
+            {
+                var time = m_TimeDataQuery.GetSingleton<TimeData>();
+                return CityClock.Ticks(m_Simulation.frameIndex - time.m_FirstFrame, time.m_StartingHour, time.m_StartingMinutes);
+            }
+        }
 
         // The game asks this once, when the mod registers the system, so it can't depend on what the system is doing:
         // OnUpdate skips the updates it doesn't need.
