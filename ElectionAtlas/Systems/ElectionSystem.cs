@@ -165,7 +165,8 @@ namespace ElectionAtlas.Systems
         {
 #if DEV_TOOLS
             // A hot reload: the next build's reader takes what people are used to from the ledger, which is carried over.
-            if (m_InGame) Ledger.Approval.References = m_Reader.CopyReferences();
+            // A build that failed to start may not have put them in its reader yet; the ledger still has them.
+            if (m_InGame) Ledger.Approval.References = m_Reader.CopyReferences() ?? Ledger.Approval.References;
 #endif
             m_Reader?.Dispose();
             base.OnDestroy();
@@ -235,11 +236,10 @@ namespace ElectionAtlas.Systems
             if (m_InGame && mode == GameMode.Game)
             {
                 // No preload came first, so this is a hot reload replaying the load of the city that is already open.
+                // The carried fields are written again after this, so a change to one here wouldn't last.
                 m_Reader.LoadReferences(Ledger.Approval.References);
-                m_InterimWanted |= m_InterimOnFinish; // the census that had seen the change went with the old reader
-                m_InterimOnFinish = false;
                 Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s), {Ledger.Approval.Actions.Count} remembered decision(s)" +
-                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : "") + (m_InterimWanted ? "; an early poll is still due" : ""));
+                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : "") + (m_InterimWanted || m_InterimOnFinish ? "; an early poll is still due" : ""));
                 return;
             }
             m_InGame = mode == GameMode.Game;
@@ -423,6 +423,7 @@ namespace ElectionAtlas.Systems
         {
             m_Reader.Begin(!interim && RecordPrecinctHomes(month), ApprovalRead(interim));
             m_ReadIsInterim = interim;
+            m_InterimWanted |= m_InterimOnFinish; // the read that had seen the change never finished
             m_InterimOnFinish = false;
             m_ReadMonth = month;
             m_ReadSlices = 0;

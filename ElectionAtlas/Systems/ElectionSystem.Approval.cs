@@ -160,7 +160,8 @@ namespace ElectionAtlas.Systems
             RunInterimPoll();
         }
 
-        private bool InterimDue => m_InterimWanted && ApprovalEnabled && GovernmentGate.PollsRun(Ledger.State) &&
+        /// <summary>Asked only while nothing is read: m_InterimOnFinish then means a hot reload ended the read that had seen the change.</summary>
+        private bool InterimDue => (m_InterimWanted || m_InterimOnFinish) && ApprovalEnabled && GovernmentGate.PollsRun(Ledger.State) &&
             NowInMonths - m_LastInterim >= kInterimInterval;
 
         /// <summary>A building closed or opened after this census: it can't say how the homes around it feel.</summary>
