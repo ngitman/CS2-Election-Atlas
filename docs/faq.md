@@ -20,7 +20,7 @@ Game version 1.7. The map overlay copies part of the game's own district renderi
 
 ## Why do districts vote the way they do?
 
-Each district's result comes from its residents' age, education, wealth and job, and (unless turned off) from how dense its housing is and how many people live around it. In the default weights, wealthier residents lean right on the economy; highly educated residents, office workers and students lean progressive; seniors and industrial workers lean traditional; dense urban neighbourhoods lean left. The governing party gains or loses with residents' happiness and with the state of the City Hall. How far apart the parties sit matters too: with two parties close to the centre, most districts end up near 50/50.
+Each district's result comes from its residents' age, education, wealth and job, and (unless turned off) from how dense its housing is and how many people live around it. In the default weights, wealthier residents lean right on the economy; highly educated residents, office workers and students lean progressive; seniors and industrial workers lean traditional; dense urban neighbourhoods lean left. The governing party gains or loses with residents' happiness, its own recent decisions and the state of the City Hall. How far apart the parties sit matters too: with two parties close to the centre, most districts end up near 50/50.
 
 ## Is there multiplayer or other languages?
 

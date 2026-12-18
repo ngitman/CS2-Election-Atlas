@@ -17,14 +17,14 @@ Once your city has a City Hall, it holds elections on a schedule you choose, and
 - District profiles that distinguish agricultural areas and outlying towns
 - A struggling City Hall can cost the governing party votes and turnout, with swing districts reacting most
 - An election archive that saves with your city by default
-- Monthly polls between elections, based on the game's own happiness
+- Monthly polls between elections, based on the game's own happiness and on what the government does: taxes, budgets, fees and service buildings closing or opening move approval most for the voters they affect (can be switched off in Options)
 
 Election history, precinct returns, and each city's parties are saved with the city by default. The game can load those saves with the mod disabled.
 	</LongDescription>
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<Tag Value="Code Mod" />
-	<ModVersion Value="1.0.4" />
+	<ModVersion Value="1.0.5" />
 	<GameVersion Value="1.7.*" />
-	<ChangeLog Value="License change: Election Atlas is now released under the GNU GPL version 3, with an exception that allows it to be combined with the game and distributed through Paradox Mods. Build fix: the macOS library no longer contains a file path from the computer it was built on. No gameplay changes from 1.0.3." />
+	<ChangeLog Value="Government decisions now move approval and votes. Taxes, service budgets and fees, service buildings closed or opened near homes, unemployment, homelessness, and services, rent or commutes getting worse than people are used to all count, most for the voters they affect. An early poll shows the effect soon after a decision, and the Polls tab shows what moves approval. New options: Government actions affect approval (on by default) and How strongly voters react. Fixes: residents paused by performance mods are now counted in polls and elections; polls and elections no longer run late in very large cities; approval no longer reads unemployment as zero just after loading; the live Election Day panel follows the game clock; the results map keeps the precinct layer when you switch elections. Saves now use format 7, which 1.0.4 and earlier can't read: a city saved with 1.0.5 opens there with no election history. From 1.0.5 on, election data from a newer version is kept instead of lost." />
 	<ExternalLink Type="github" Url="https://github.com/ngitman/CS2-Election-Atlas" />
 </Publish>

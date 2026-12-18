@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { trigger, useValue } from "cs2/api";
 import { ElectionDayReplay, ElectionNotice, electionNotice$, GROUP, liveElection$, panelOpen$, replay$ } from "./bindings";
-import { clock, pct } from "./format";
+import { hourOfDay, pct, POLLS_CLOSE, POLLS_OPEN } from "./format";
 import { Dot } from "./parts";
 
 // The toolbar button's built-in icon, so the mod still ships no image assets.
@@ -17,11 +17,11 @@ export const onViewResults = (listener: () => void) => {
   };
 };
 
-/** "Polls open · 14:00 · 38% turnout", "Counting · 3 of 10 districts" or "Results are in". */
+/** "Polls open at 7 AM", "Polls close at 7 PM · 38% turnout", "Counting · 3 of 10 districts" or "Results are in". */
 const status = (r: ElectionDayReplay): string => {
   if (r.finished) return "Results are in";
-  if (r.beforePolls) return "Election Day · Polls open at 07:00";
-  if (r.voting) return `Polls open · ${clock(r.hour)} · ${pct(r.turnout, 0)} turnout`;
+  if (r.beforePolls) return `Election Day · Polls open at ${hourOfDay(POLLS_OPEN)}`;
+  if (r.voting) return `Polls close at ${hourOfDay(POLLS_CLOSE)} · ${pct(r.turnout, 0)} turnout`;
   return r.districtCount > 0 ? `Counting · ${r.districtsReported} of ${r.districtCount} districts` : "Counting";
 };
 

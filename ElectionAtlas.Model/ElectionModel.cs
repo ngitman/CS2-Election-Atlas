@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Model
 {
@@ -25,8 +26,9 @@ namespace ElectionAtlas.Model
             ModelConfig cfg,
             ulong seed,
             GovernmentCondition condition = default,
-            int outsideDistrict = -1)
-            => RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, false, out _);
+            int outsideDistrict = -1,
+            ApprovalContext record = null)
+            => RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, record, false, out _);
 
         /// <summary>Runs the same election and retains the district group rates for precinct allocation.</summary>
         public static ElectionWithRates RunElectionWithRates(
@@ -38,15 +40,16 @@ namespace ElectionAtlas.Model
             ModelConfig cfg,
             ulong seed,
             GovernmentCondition condition = default,
-            int outsideDistrict = -1)
+            int outsideDistrict = -1,
+            ApprovalContext record = null)
         {
-            RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, true, out var election);
+            RunElectionCore(table, parties, incumbentId, rule, preset, cfg, seed, condition, outsideDistrict, record, true, out var election);
             return election;
         }
 
         private static ElectionResult RunElectionCore(
             GroupTable table, IReadOnlyList<Party> parties, string incumbentId, GoverningRule rule, TurnoutPreset preset,
-            ModelConfig cfg, ulong seed, GovernmentCondition condition, int outsideDistrict, bool retainRates,
+            ModelConfig cfg, ulong seed, GovernmentCondition condition, int outsideDistrict, ApprovalContext record, bool retainRates,
             out ElectionWithRates election)
         {
             ValidateInputs(table, parties, cfg);
@@ -54,6 +57,8 @@ namespace ElectionAtlas.Model
             int districtCount = table.DistrictCount;
             int incumbent = IndexOf(parties, incumbentId);
             float incumbentPenalty = incumbent >= 0 ? condition.IncumbentPenalty(cfg) : 0f;
+
+            var causes = incumbent >= 0 && record != null ? new ApprovalModel(table, cfg.Approval, record) : null;
 
             var rng = new SplitMix64(seed);
             var presetData = cfg.GetPreset(preset);
@@ -76,7 +81,9 @@ namespace ElectionAtlas.Model
                 eligible[g.District] += g.Count;
 
                 var lean = LeanModel.Lean(g, cfg.Lean, centers, table.Profile(g.District));
-                VoteModel.Shares(lean, g.AvgHappiness, parties, incumbent, cfg, shares, incumbentPenalty, out var failure);
+                float points = causes != null ? causes.ForGroup(i).Total : 0f;
+                VoteModel.Shares(lean, g.AvgHappiness, parties, incumbent, cfg, shares,
+                    incumbentPenalty + Appeal(Math.Max(0f, -points), cfg), out var failure, Appeal(Math.Max(0f, points), cfg));
                 // A failing government moves its own voters' turnout and everyone else's apart (FailureWeights).
                 float turnout = curve.Turnout(g, failure.Others);
                 float governingTurnout = failure.IsNone ? turnout : curve.Turnout(g, failure.Governing);
@@ -157,9 +164,11 @@ namespace ElectionAtlas.Model
         /// <summary>
         /// Monthly poll: voting intention among all voting-age residents (no turnout step) and approval of the
         /// governing party, which starts from the game's happiness and shifts with how much the group prefers
-        /// that party over the others.
+        /// that party over the others. With a <paramref name="record"/>, what the government did and how the city is
+        /// doing move both.
         /// </summary>
-        public static PollResult RunPoll(GroupTable table, IReadOnlyList<Party> parties, string incumbentId, ModelConfig cfg, GovernmentCondition condition = default)
+        public static PollResult RunPoll(GroupTable table, IReadOnlyList<Party> parties, string incumbentId, ModelConfig cfg, GovernmentCondition condition = default,
+            ApprovalContext record = null)
         {
             ValidateInputs(table, parties, cfg);
             int partyCount = parties.Count;
@@ -171,6 +180,8 @@ namespace ElectionAtlas.Model
             var intention = new double[districtCount * partyCount];
             var approvalSum = new double[districtCount];
             var respondents = new long[districtCount];
+            var causes = incumbent >= 0 && record != null ? new ApprovalModel(table, cfg.Approval, record) : null;
+            var termSums = new double[districtCount * TermBreakdown.Count];
             var shares = new float[partyCount];
             var preference = new float[partyCount];
             var centers = PlaceCenters.Of(cfg.Lean, table.Traits);
@@ -191,10 +202,19 @@ namespace ElectionAtlas.Model
                 }
 
                 float approval = Approval(g.AvgHappiness, incumbent >= 0, governingPreference, partyCount, cfg);
-                approval = Clamp(approval - approvalPenalty, 0f, 100f);
+                float points = 0f;
+                if (causes != null)
+                {
+                    var terms = causes.ForGroup(i);
+                    points = terms.Total;
+                    for (int t = 0; t < TermBreakdown.Count; t++)
+                        termSums[g.District * TermBreakdown.Count + t] += g.Count * (double)terms[t];
+                }
+                approval = Clamp(approval - approvalPenalty + points, 0f, 100f);
                 approvalSum[g.District] += g.Count * (double)approval;
 
-                VoteModel.Shares(lean, g.AvgHappiness, parties, incumbent, cfg, shares, incumbentPenalty);
+                VoteModel.Shares(lean, g.AvgHappiness, parties, incumbent, cfg, shares,
+                    incumbentPenalty + Appeal(Math.Max(0f, -points), cfg), out _, Appeal(Math.Max(0f, points), cfg));
                 int row = g.District * partyCount;
                 for (int p = 0; p < partyCount; p++)
                     intention[row + p] += g.Count * (double)shares[p];
@@ -202,6 +222,7 @@ namespace ElectionAtlas.Model
 
             var districts = new DistrictPoll[districtCount];
             var cityIntention = new double[partyCount];
+            var cityTerms = new double[TermBreakdown.Count];
             double cityApproval = 0;
             long cityRespondents = 0;
 
@@ -216,8 +237,17 @@ namespace ElectionAtlas.Model
                     districtIntention[p] = n > 0 ? (float)(v / n) : 0f;
                 }
 
+                var districtTerms = new TermBreakdown();
+                for (int t = 0; t < TermBreakdown.Count; t++)
+                {
+                    double v = termSums[d * TermBreakdown.Count + t];
+                    cityTerms[t] += v;
+                    if (n > 0) districtTerms[t] = (float)(v / n);
+                }
+
                 districts[d] = new DistrictPoll
                 {
+                    Terms = districtTerms,
                     District = d,
                     Respondents = n,
                     Approval = n > 0 ? (float)(approvalSum[d] / n) : 0f,
@@ -232,8 +262,13 @@ namespace ElectionAtlas.Model
             for (int p = 0; p < partyCount; p++)
                 cityShares[p] = cityRespondents > 0 ? (float)(cityIntention[p] / cityRespondents) : 0f;
 
+            var averageTerms = new TermBreakdown();
+            for (int t = 0; cityRespondents > 0 && t < TermBreakdown.Count; t++)
+                averageTerms[t] = (float)(cityTerms[t] / cityRespondents);
+
             return new PollResult
             {
+                Terms = averageTerms,
                 PartyIds = CopyIds(parties),
                 Respondents = cityRespondents,
                 Approval = cityRespondents > 0 ? (float)(cityApproval / cityRespondents) : 0f,
@@ -241,6 +276,9 @@ namespace ElectionAtlas.Model
                 Districts = districts,
             };
         }
+
+        /// <summary>Approval points as the governing party's appeal to voters, on the scale happiness has there.</summary>
+        private static float Appeal(float points, ModelConfig cfg) => points / 50f * cfg.IncumbentWeight;
 
         /// <summary>
         /// A group's approval of the governing party, 0 to 100. Starts at the game's happiness. Alignment is

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Model.Precincts;
 using Game;
 using Unity.Collections;
@@ -32,6 +33,14 @@ namespace ElectionAtlas.Systems
     /// fails to read leaves the city on the default lineup and keeps its history. v1–v3 saves have none, so the
     /// city takes the default once it loads (<see cref="ElectionLedger.Lineup"/>) and the next save writes it.
     /// v5 adds each election's precinct boundaries and returns. Older saves still have their district results.
+    /// v6 adds what moved each poll's approval. v7 adds, at the very end, the government's record
+    /// (<see cref="ApprovalRecord"/>): its recent decisions, the budgets, taxes and fees they left, and what people are used
+    /// to in each map cell that has homes. A record that doesn't read is dropped on its own. Older saves have none, so voters
+    /// start with a clean slate.
+    ///
+    /// A save from a newer build (a higher version) can't be read, but it isn't thrown away: its district table is read
+    /// and the rest of the block kept as bytes (<see cref="NewerSaveData"/>), and while the city holds it every save
+    /// writes it back instead of this build's elections, so updating the mod later brings the history back.
     /// </summary>
     public partial class ElectionStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
     {
@@ -40,6 +49,7 @@ namespace ElectionAtlas.Systems
         // Sanity limits: a block claiming more than these is corrupt, not a big city.
         private const int kMaxElections = 100000, kMaxParties = PartyLineupSettings.MaxParties, kMaxDistricts = 100000, kMaxPolls = 1000000;
         private const int kMaxPrecincts = 100000, kMaxPrecinctRings = 100000, kMaxRingCoordinates = 2_000_000;
+        private const int kMaxGridSide = 1024;
 
         private ElectionSystem m_Elections;
 
@@ -61,6 +71,12 @@ namespace ElectionAtlas.Systems
         public void Serialize<TWriter>(TWriter writer) where TWriter : IWriter
         {
             bool citySave = writer.context.purpose == Purpose.SaveGame;
+            if (citySave && m_Elections.HasLoadedCity && m_Elections.NewerSave != null)
+            {
+                WriteNewerSave(writer, m_Elections.NewerSave);
+                return;
+            }
+
             bool include = citySave && m_Elections.HasLoadedCity && (Mod.Settings?.SaveElectionData ?? true);
             writer.Write(ElectionLedger.CurrentVersion);
             writer.Write(include);
@@ -152,42 +168,166 @@ namespace ElectionAtlas.Systems
                     WriteLong(writer, r.DistrictIds[i]);
                     writer.Write(r.DistrictApproval[i]);
                 }
+                for (int t = 0; t < TermBreakdown.Count; t++) writer.Write(r.Terms[t]);
             }
+
+            WriteApproval(writer, l.Approval);
 
             Mod.Log.Info($"Election data saved: {l.State}, {l.Archive.Count} election(s), {l.Polls.Count} poll(s), {lineup.Length} parties; city '{m_Elections.CityName}'");
         }
 
         public void Deserialize<TReader>(TReader reader) where TReader : IReader
         {
+            var block = SaveBlock.Find(reader);
             try
             {
-                var ledger = Read(reader, out int version, out var remap);
-                m_Elections.RestoreFromSave(reader.context, ledger, version, remap);
+                reader.Read(out int version);
+                if (version > ElectionLedger.CurrentVersion)
+                    m_Elections.KeepNewerSave(reader.context, ReadNewer(reader, block, version));
+                else
+                {
+                    var ledger = Read(reader, version, out var remap);
+                    m_Elections.RestoreFromSave(reader.context, ledger, version, remap);
+                }
             }
             catch (Exception e)
             {
                 Mod.Log.Error(e, "Election data in this save couldn't be read; the city starts with no election history");
                 m_Elections.RestoreFromSave(reader.context, null, 0, null);
             }
+
+            // The game checks that the whole block was read, and reports an error when it wasn't.
+            block?.SkipToEnd();
+        }
+
+        /// <summary>A block from a newer build: its district table and the rest as bytes, or null when it can't be kept.</summary>
+        private static NewerSaveData ReadNewer<TReader>(TReader reader, SaveBlock block, int version) where TReader : IReader
+        {
+            if (block == null)
+            {
+                // Without the block's end the rest can't be found; reading on would run into the next system's data.
+                Mod.Log.Warn($"Election data has format version {version}; this build reads up to {ElectionLedger.CurrentVersion} and can't keep it. Starting fresh.");
+                return null;
+            }
+
+            var data = NewerSaveData.Read(new NewerReader<TReader>(reader, block), version, kMaxDistricts);
+            if (data == null)
+                Mod.Log.Info($"Election data has format version {version} and holds no elections; starting fresh");
+            else
+                Mod.Log.Warn($"Election data has format version {version}; this build reads up to {ElectionLedger.CurrentVersion}. " +
+                    $"Kept as is ({data.Rest.Length} bytes, {data.SavedDistrictIds.Length} districts): saves write it back unchanged until a newer Election Atlas reads it.");
+            return data;
+        }
+
+        private void WriteNewerSave<TWriter>(TWriter writer, NewerSaveData data) where TWriter : IWriter
+        {
+            // A table entry whose district has been removed since the load is written as "no entity".
+            var live = new HashSet<long>();
+            using (var districts = m_Elections.DistrictEntities(Allocator.Temp))
+                foreach (var district in districts) live.Add(DistrictKey.Of(district));
+            data.Write(new NewerWriter<TWriter>(writer, live));
+            Mod.Log.Info($"Election data from a newer Election Atlas (format v{data.Version}) written back unchanged; this build's elections aren't saved");
+        }
+
+        /// <summary>
+        /// Where this system's block ends in the save being read. The game's reader keeps that to itself (it checks it
+        /// after Deserialize and throws "Data size mismatch" when the block wasn't read to the end), but it writes the
+        /// block's size just before the block, and its buffer and position are fields of Colossal's BinaryReader. Null
+        /// when the reader isn't laid out that way (another game version), so nothing is skipped.
+        /// </summary>
+        private sealed class SaveBlock
+        {
+            private static readonly System.Reflection.BindingFlags kFields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            private NativeReference<int> m_Position;
+            private readonly int m_End;
+
+            private SaveBlock(NativeReference<int> position, int end) { m_Position = position; m_End = end; }
+
+            public static SaveBlock Find<TReader>(TReader reader) where TReader : IReader
+            {
+                try
+                {
+                    object boxed = reader;
+                    var type = boxed.GetType();
+                    if (!(type.GetField("m_Buffer", kFields)?.GetValue(boxed) is NativeArray<byte> buffer) ||
+                        !(type.GetField("m_Position", kFields)?.GetValue(boxed) is NativeReference<int> position) ||
+                        !buffer.IsCreated || !position.IsCreated)
+                        return null;
+                    int start = position.Value;
+                    if (start < 4 || start > buffer.Length) return null;
+                    int size = buffer[start - 4] | buffer[start - 3] << 8 | buffer[start - 2] << 16 | buffer[start - 1] << 24;
+                    if (size < 0 || size > buffer.Length - start) return null;
+                    return new SaveBlock(position, start + size);
+                }
+                catch (Exception e)
+                {
+                    Mod.Log.Warn($"The save reader's layout isn't the expected one ({e.Message}); unread election data can't be skipped");
+                    return null;
+                }
+            }
+
+            /// <summary>Reads what's left of the block.</summary>
+            public byte[] ReadRest<TReader>(TReader reader) where TReader : IReader
+            {
+                int n = m_End - m_Position.Value;
+                if (n < 0) throw new System.IO.InvalidDataException("read past the end of the election data");
+                if (n == 0) return Array.Empty<byte>();
+                using (var bytes = new NativeArray<byte>(n, Allocator.Temp, NativeArrayOptions.UninitializedMemory))
+                {
+                    reader.Read(bytes);
+                    return bytes.ToArray();
+                }
+            }
+
+            public void SkipToEnd() => m_Position.Value = m_End;
+        }
+
+        private readonly struct NewerReader<TReader> : INewerSaveReader where TReader : IReader
+        {
+            private readonly TReader m_Reader;
+            private readonly SaveBlock m_Block;
+            public NewerReader(TReader reader, SaveBlock block) { m_Reader = reader; m_Block = block; }
+            public bool ReadBool() { m_Reader.Read(out bool v); return v; }
+            public int ReadInt() { m_Reader.Read(out int v); return v; }
+            public long ReadLong() => ElectionStoreSystem.ReadLong(m_Reader);
+            public long ReadDistrict() { m_Reader.Read(out Entity e); return e == Entity.Null ? 0 : DistrictKey.Of(e); }
+            public byte[] ReadRest() => m_Block.ReadRest(m_Reader);
+        }
+
+        private readonly struct NewerWriter<TWriter> : INewerSaveWriter where TWriter : IWriter
+        {
+            private readonly TWriter m_Writer;
+            private readonly HashSet<long> m_Live;
+            public NewerWriter(TWriter writer, HashSet<long> live) { m_Writer = writer; m_Live = live; }
+            public void WriteBool(bool value) => m_Writer.Write(value);
+            public void WriteInt(int value) => m_Writer.Write(value);
+            public void WriteLong(long value) => ElectionStoreSystem.WriteLong(m_Writer, value);
+            public void WriteDistrict(long id) => m_Writer.Write(id != 0 && m_Live.Contains(id) ? DistrictKey.ToEntity(id) : Entity.Null);
+            public void WriteBytes(byte[] bytes)
+            {
+                if (bytes.Length == 0) return;
+                using (var native = new NativeArray<byte>(bytes, Allocator.Temp))
+                    m_Writer.Write(native);
+            }
         }
 
 #if DEV_TOOLS
         /// <summary>Dev builds: the save reader on its own, without staging the result for a load (the autotest's in-memory
-        /// round trip, Dev/SaveRoundTrip). Null when the data wasn't included.</summary>
-        internal static ElectionLedger DevRead<TReader>(TReader reader) where TReader : IReader => Read(reader, out _, out _);
+        /// round trip, Dev/SaveRoundTrip). Null when the data wasn't included, or is a newer build's.</summary>
+        internal static ElectionLedger DevRead<TReader>(TReader reader) where TReader : IReader
+        {
+            reader.Read(out int version);
+            return version > ElectionLedger.CurrentVersion ? null : Read(reader, version, out _);
+        }
 #endif
 
         /// <param name="remap">v3+: the saved ids mapped to the loaded districts, already applied to the ledger.
         /// Null for older formats, whose ids are still the ones they were saved with.</param>
-        private static ElectionLedger Read<TReader>(TReader reader, out int version, out DistrictRemap remap) where TReader : IReader
+        private static ElectionLedger Read<TReader>(TReader reader, int version, out DistrictRemap remap) where TReader : IReader
         {
             remap = null;
-            reader.Read(out version);
             if (version < 1 || version > ElectionLedger.CurrentVersion)
-            {
-                Mod.Log.Warn($"Election data has format version {version}; this build reads up to {ElectionLedger.CurrentVersion}. Starting fresh.");
-                return null;
-            }
+                throw new System.IO.InvalidDataException($"unknown election data format version {version}");
             if (version >= 2)
             {
                 reader.Read(out bool included);
@@ -286,7 +426,24 @@ namespace ElectionAtlas.Systems
                     }
                 }
 
-                l.Polls.Add(new PollRecord(monthIndex, governingId, ids, approval, intention, districtIds, districtApproval));
+                var terms = new TermBreakdown();
+                if (version >= 6)
+                {
+                    for (int t = 0; t < TermBreakdown.Count; t++)
+                    {
+                        reader.Read(out float points);
+                        terms[t] = points;
+                    }
+                }
+
+                l.Polls.Add(new PollRecord(monthIndex, governingId, ids, approval, intention, districtIds, districtApproval, terms));
+            }
+
+            if (version >= 7)
+            {
+                // It's the last thing in the block, so the elections and polls are safe whatever is wrong with it.
+                try { l.Approval = ReadApproval(reader); }
+                catch (Exception e) { Mod.Log.Warn($"What voters remember of the government couldn't be read ({e.Message}); they start with a clean slate"); }
             }
 
             string lineup = l.Parties != null ? $"{l.Parties.Length} parties" : "no party lineup";
@@ -352,6 +509,94 @@ namespace ElectionAtlas.Systems
             }
         }
 
+        /// <summary>v7: the government's recent decisions, the budgets, taxes and fees as they left them, and the per-cell averages.</summary>
+        private static void WriteApproval<TWriter>(TWriter writer, ApprovalRecord record) where TWriter : IWriter
+        {
+            var actions = record.Actions.Actions;
+            writer.Write(actions.Count);
+            foreach (var action in actions)
+            {
+                writer.Write((int)action.Kind);
+                writer.Write(action.Key);
+                writer.Write(action.Delta);
+                WriteDouble(writer, action.Time);
+                writer.Write(action.X);
+                writer.Write(action.Z);
+                writer.Write(action.Range);
+            }
+
+            var levers = record.Levers.Settled;
+            writer.Write(levers?.Length ?? -1);
+            for (int i = 0; i < (levers?.Length ?? 0); i++) writer.Write(levers[i]);
+
+            var grid = record.References;
+            writer.Write(grid?.Width ?? 0);
+            if (grid == null) return;
+            writer.Write(grid.Height);
+            WriteDouble(writer, grid.Time);
+            int measured = 0;
+            for (int c = 0; c < grid.Width * grid.Height; c++) if (grid.IsMeasured(c)) measured++;
+            writer.Write(measured);
+            for (int c = 0; c < grid.Width * grid.Height; c++)
+            {
+                if (!grid.IsMeasured(c)) continue;
+                writer.Write(c);
+                for (int i = 0; i < CellReferences.Stride; i++) writer.Write(grid.Values[c * CellReferences.Stride + i]);
+            }
+        }
+
+        private static ApprovalRecord ReadApproval<TReader>(TReader reader) where TReader : IReader
+        {
+            var record = new ApprovalRecord();
+            reader.Read(out int count);
+            Check(count, ActionLedger.Capacity, "government decisions");
+            var actions = new GovernmentAction[count];
+            for (int i = 0; i < count; i++)
+            {
+                reader.Read(out int kind);
+                reader.Read(out int key);
+                reader.Read(out float delta);
+                double time = ReadDouble(reader);
+                reader.Read(out float x);
+                reader.Read(out float z);
+                reader.Read(out float range);
+                actions[i] = new GovernmentAction((ActionKind)kind, key, delta, time, x, z, range);
+            }
+            record.Actions.Load(actions);
+
+            reader.Read(out int leverCount);
+            if (leverCount >= 0)
+            {
+                Check(leverCount, GovernmentLevers.Count, "budgets, taxes and fees");
+                var levers = new float[leverCount];
+                for (int i = 0; i < leverCount; i++) reader.Read(out levers[i]);
+                record.Levers.Reset(levers);
+            }
+
+            reader.Read(out int width);
+            if (width == 0) return record;
+            reader.Read(out int height);
+            Check(width, kMaxGridSide, "map cells across");
+            Check(height, kMaxGridSide, "map cells up");
+            double measuredAt = ReadDouble(reader);
+            var values = new float[width * height * CellReferences.Stride];
+            for (int i = 0; i < values.Length; i++) values[i] = -1f;
+            reader.Read(out int measured);
+            Check(measured, width * height, "measured map cells");
+            for (int m = 0; m < measured; m++)
+            {
+                reader.Read(out int cell);
+                Check(cell, width * height - 1, "map cell number");
+                for (int i = 0; i < CellReferences.Stride; i++)
+                {
+                    reader.Read(out float value);
+                    values[cell * CellReferences.Stride + i] = float.IsNaN(value) || float.IsInfinity(value) ? -1f : value;
+                }
+            }
+            record.References = new CellReferenceGrid(width, height, values, measuredAt);
+            return record;
+        }
+
         /// <summary>The city's party lineup, or null (with a warning) when it doesn't read: the city then takes the default.</summary>
         private static Party[] ReadLineup<TReader>(TReader reader) where TReader : IReader
         {
@@ -413,5 +658,11 @@ namespace ElectionAtlas.Systems
             reader.Read(out int hi);
             return ((long)hi << 32) | (uint)lo;
         }
+
+        private static void WriteDouble<TWriter>(TWriter writer, double v) where TWriter : IWriter =>
+            WriteLong(writer, BitConverter.DoubleToInt64Bits(v));
+
+        private static double ReadDouble<TReader>(TReader reader) where TReader : IReader =>
+            BitConverter.Int64BitsToDouble(ReadLong(reader));
     }
 }

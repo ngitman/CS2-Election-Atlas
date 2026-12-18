@@ -20,6 +20,7 @@ using AreaExtractor = Game.Areas.Extractor;
 using CitizenStudent = Game.Citizens.Student;
 using CommonOwner = Game.Common.Owner;
 using ObjectTransform = Game.Objects.Transform;
+using ServiceCoverage = Game.Net.ServiceCoverage;
 using TerrainSystem = Game.Simulation.TerrainSystem;
 
 namespace ElectionAtlas.Systems
@@ -43,7 +44,7 @@ namespace ElectionAtlas.Systems
     /// Native containers are allocated once and reused across reads; a read allocates almost nothing.
     /// Lookups come from the owning system, so ECS knows the jobs read those components.
     /// </summary>
-    public sealed class VoterReader : IDisposable
+    public sealed partial class VoterReader : IDisposable
     {
         /// <summary>What the last read saw besides the voter table: counts for logs and dev diagnostics.</summary>
         public sealed class ReadStats
@@ -124,6 +125,13 @@ namespace ElectionAtlas.Systems
             // Jobs by workplace district and sector (x3).
             public NativeArray<int> LandJobs;
 
+            // What homes and voters see of the government's work (VoterReader.Approval).
+            public bool RecordApproval;
+            [ReadOnly] public ComponentLookup<Building> HomeSites;
+            [ReadOnly] public BufferLookup<ServiceCoverage> Coverage;
+            public NativeList<HomeDetail> HomeDetails;
+            public NativeList<float2> VoterDetails;
+
             public void Execute()
             {
                 for (int i = Start; i < End; i++)
@@ -147,6 +155,7 @@ namespace ElectionAtlas.Systems
                     Homes.Add(new Home { District = district, Cell = cell, Density = density, LogDensity = density > 0f ? math.log(density) : 0f });
                     if (RecordHomes) HomeBuilding.Add(renter.m_Property);
                     int residents = 0;
+                    bool children = false;
                     for (int m = 0; m < members.Length; m++)
                     {
                         var entity = members[m].m_Citizen;
@@ -156,8 +165,8 @@ namespace ElectionAtlas.Systems
                         residents++;
 
                         var age = c.GetAge();
-                        if (age == CitizenAge.Child) { Stats[kChildren]++; continue; }
-                        if (age == CitizenAge.Teen) { Stats[kTeens]++; continue; }
+                        if (age == CitizenAge.Child) { Stats[kChildren]++; children = true; continue; }
+                        if (age == CitizenAge.Teen) { Stats[kTeens]++; children = true; continue; }
                         bool elderly = age == CitizenAge.Elderly;
                         if (!elderly && age != CitizenAge.Adult) continue;
                         Stats[elderly ? kElderly : kAdults]++;
@@ -181,10 +190,32 @@ namespace ElectionAtlas.Systems
                             Job = (byte)job,
                             Happiness = (byte)(happiness < 0 ? 0 : happiness > 100 ? 100 : happiness),
                         });
+                        if (RecordApproval)
+                            VoterDetails.Add(new float2(worker.m_LastCommuteTime, job == JobSector.Unemployed ? math.max(0f, c.m_UnemploymentTimeCounter) : 0f));
                     }
 
+                    if (RecordApproval) HomeDetails.Add(DetailOf(household, renter, transform, children));
                     if (cell >= 0) RegionResidents[cell] += residents;
                 }
+            }
+
+            private HomeDetail DetailOf(in Household household, in PropertyRenter renter, in ObjectTransform transform, bool children)
+            {
+                var detail = new HomeDetail
+                {
+                    Position = transform.m_Position.xz,
+                    RentShare = household.m_Income > 0 ? math.min(100f, 100f * renter.m_Rent / household.m_Income) : 100f,
+                    Children = children,
+                };
+                if (HomeSites.TryGetComponent(renter.m_Property, out var site) && Coverage.TryGetBuffer(site.m_RoadEdge, out var coverage))
+                {
+                    for (int s = 0; s < 4; s++)
+                    {
+                        detail.Coverage.c0[s] = Game.Net.NetUtils.GetServiceCoverage(coverage, (Game.Net.CoverageService)s, site.m_CurvePosition);
+                        detail.Coverage.c1[s] = Game.Net.NetUtils.GetServiceCoverage(coverage, (Game.Net.CoverageService)(s + 4), site.m_CurvePosition);
+                    }
+                }
+                return detail;
             }
 
             /// <summary>The grid cell a world position falls in; positions off the grid count in its edge cells.</summary>
@@ -446,6 +477,9 @@ namespace ElectionAtlas.Systems
                     ComponentType.ReadOnly<TouristHousehold>(), ComponentType.ReadOnly<CommuterHousehold>(),
                     ComponentType.ReadOnly<MovingAway>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Deleted>(),
                 },
+                // A mod that simulates part of a big city at a time (Big City Performance) disables the households that
+                // aren't having their turn. They still live and vote here, and the game's population includes them.
+                Options = EntityQueryOptions.IncludeDisabledEntities,
             });
             m_DistrictQuery = m_EntityManager.CreateEntityQuery(new EntityQueryDesc
             {
@@ -480,12 +514,16 @@ namespace ElectionAtlas.Systems
             m_SortedWealth = new NativeList<int>(1024, Allocator.Persistent);
             m_RanInBurst = new NativeArray<bool>(1, Allocator.Persistent);
             m_VoterKey = new NativeList<int>(0, Allocator.Persistent);
+            CreateApproval();
         }
 
         public bool InProgress { get; private set; }
 
         /// <summary>True once every slice of the current read and its aggregate step have been scheduled (they may still be running).</summary>
         public bool AllScheduled => !InProgress || m_AggregateScheduled;
+
+        /// <summary>Whether the worker threads are done, so <see cref="Finish"/> won't wait for them.</summary>
+        public bool IsDone => m_AggregateScheduled && m_Pending.IsCompleted;
 
         public int HouseholdCount => m_Snapshot.IsCreated ? m_Snapshot.Length : 0;
 
@@ -529,7 +567,8 @@ namespace ElectionAtlas.Systems
             $"{m_GridWidth}x{m_GridHeight} cells of {kRegionCellMeters:0} m from ({m_GridOrigin.x:0}, {m_GridOrigin.y:0}), box radius {kRegionRadiusCells} cells";
 
         /// <summary>Snapshots the households and districts and clears the buffers. Then schedule steps, then finish.</summary>
-        public void Begin(bool recordHomes = false)
+        /// <param name="approval">What to measure for approval; null to leave it out.</param>
+        public void Begin(bool recordHomes = false, ApprovalRead approval = null)
         {
             Cancel();
             RecordHomes = recordHomes;
@@ -571,6 +610,7 @@ namespace ElectionAtlas.Systems
             m_LandFields = new NativeArray<float>(m_Districts.Length, Allocator.Persistent);
             m_Fields = m_FieldQuery.ToEntityArray(Allocator.Persistent);
             m_Slots = new NativeArray<GroupSums>(m_Districts.Length * GroupKey.SlotsPerDistrict, Allocator.Persistent);
+            BeginApproval(approval);
 
             InProgress = true;
         }
@@ -616,7 +656,7 @@ namespace ElectionAtlas.Systems
                 LogRegional = m_LogRegional,
             }.Schedule(slices);
 
-            return new AggregateJob
+            var summed = new AggregateJob
             {
                 Wealth = m_Wealth,
                 Homes = m_Homes,
@@ -625,9 +665,10 @@ namespace ElectionAtlas.Systems
                 SortedWealth = m_SortedWealth,
                 Slots = m_Slots,
                 RanInBurst = m_RanInBurst,
-                RecordKeys = RecordHomes,
+                RecordKeys = RecordHomes || Approval != null,
                 VoterKey = m_VoterKey,
             }.Schedule(blurred);
+            return ScheduleApproval(summed);
         }
 
         /// <summary>
@@ -679,7 +720,7 @@ namespace ElectionAtlas.Systems
                 Stats.WealthSorted = m_SortedWealth.AsArray().ToArray();
 #endif
 
-                var table = GroupTable.FromSlots(districts.Length, m_Slots.ToArray());
+                var table = GroupTable.FromSlots(districts.Length, m_Slots.ToArray(), null, CopyApprovalSums(), Approval?.Time ?? 0);
                 var places = CityTraits.ByDistrict(table.Groups, districts.Length);
                 var land = new DistrictLandUse[districts.Length];
                 var profiles = new DistrictProfile[districts.Length];
@@ -706,6 +747,7 @@ namespace ElectionAtlas.Systems
             {
                 DisposeSnapshot();
                 DisposeLand();
+                DisposeLocalActions();
             }
         }
 
@@ -713,9 +755,10 @@ namespace ElectionAtlas.Systems
         /// Reads the whole city now, on the calling thread (waits only for jobs writing what it reads).
         /// Use a reader of your own, not the one a scheduled census is using.
         /// </summary>
-        public GroupTable ReadAll(out DistrictInfo[] districts, out string[] districtNames, bool recordHomes = false)
+        public GroupTable ReadAll(out DistrictInfo[] districts, out string[] districtNames, bool recordHomes = false,
+            ApprovalRead approval = null)
         {
-            Begin(recordHomes);
+            Begin(recordHomes, approval);
             var em = m_EntityManager;
             em.CompleteDependencyBeforeRO<Household>();
             em.CompleteDependencyBeforeRO<Renter>();
@@ -733,6 +776,8 @@ namespace ElectionAtlas.Systems
             em.CompleteDependencyBeforeRO<Geometry>();
             em.CompleteDependencyBeforeRO<CommonOwner>();
             em.CompleteDependencyBeforeRO<ExtractorAreaData>();
+            em.CompleteDependencyBeforeRO<Building>();
+            em.CompleteDependencyBeforeRO<ServiceCoverage>();
             ResidentialJob().Run(m_DistrictBuildingsQuery);
             FieldsJob().Run();
             SliceJob(int.MaxValue).Run();
@@ -747,6 +792,7 @@ namespace ElectionAtlas.Systems
             m_AggregateScheduled = false;
             DisposeSnapshot();
             DisposeLand();
+            DisposeLocalActions();
         }
 
         public void Dispose()
@@ -762,6 +808,7 @@ namespace ElectionAtlas.Systems
             m_SortedWealth.Dispose();
             m_RanInBurst.Dispose();
             m_VoterKey.Dispose();
+            DisposeApproval();
             DisposeRegionGrid();
         }
 
@@ -838,6 +885,11 @@ namespace ElectionAtlas.Systems
                 RecordHomes = RecordHomes,
                 HomeBuilding = m_HomeBuilding,
                 LandJobs = m_LandJobs,
+                RecordApproval = Approval != null,
+                HomeSites = m_Owner.GetComponentLookup<Building>(true),
+                Coverage = m_Owner.GetBufferLookup<ServiceCoverage>(true),
+                HomeDetails = m_HomeDetails,
+                VoterDetails = m_VoterDetails,
             };
         }
 

@@ -38,6 +38,8 @@ namespace ElectionAtlas
             // 32 frames. The election calendar runs with the simulation (no month ticks while paused).
             updateSystem.UpdateAt<CityHallSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateAt<ElectionSystem>(SystemUpdatePhase.GameSimulation);
+            // Looks for government decisions every 256 frames: a few dozen numbers and a worker job over service buildings.
+            updateSystem.UpdateAt<GovernmentActionSystem>(SystemUpdatePhase.GameSimulation);
             // Always registered; the "Save election data" setting decides at save time whether the data is written.
             updateSystem.UpdateAt<ElectionStoreSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<ElectionsUISystem>(SystemUpdatePhase.UIUpdate);

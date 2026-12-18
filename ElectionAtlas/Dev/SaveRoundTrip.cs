@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using ElectionAtlas.Systems;
 using Unity.Collections;
 using BinaryReader = Colossal.Serialization.Entities.BinaryReader;
@@ -23,7 +24,8 @@ namespace ElectionAtlas.Dev
     {
         public sealed class Result
         {
-            /// <summary>The ledger as a load would read it; null when "Save election data" is off (nothing is written).</summary>
+            /// <summary>The ledger as a load would read it; null when "Save election data" is off (nothing is written), or when
+            /// the city keeps a newer build's data.</summary>
             public ElectionLedger Ledger;
             public int Bytes;
             public int BytesRead;
@@ -148,8 +150,27 @@ namespace ElectionAtlas.Dev
                     a.Intention.Length == b.Intention.Length && a.PartyIds.Length == b.PartyIds.Length;
                 for (int k = 0; same && k < a.Intention.Length; k++) same = a.Intention[k] == b.Intention[k];
                 for (int k = 0; same && k < a.PartyIds.Length; k++) same = a.PartyIds[k] == b.PartyIds[k];
+                for (int t = 0; same && t < TermBreakdown.Count; t++) same = a.Terms[t] == b.Terms[t];
                 Expect(same, $"poll {ElectionSchedule.Format(a.MonthIndex)}");
             }
+
+            var decisions = live.Approval.Actions.Actions;
+            var decisionsBack = loaded.Approval.Actions.Actions;
+            Expect(decisions.Count == decisionsBack.Count, $"{decisionsBack.Count} government decisions (live {decisions.Count})");
+            for (int i = 0; i < Math.Min(decisions.Count, decisionsBack.Count); i++)
+            {
+                var a = decisions[i];
+                var b = decisionsBack[i];
+                Expect(a.Kind == b.Kind && a.Key == b.Key && a.Delta == b.Delta && a.Time == b.Time && a.X == b.X && a.Z == b.Z && a.Range == b.Range,
+                    $"government decision {i + 1} ({ElectionSystem.Describe(a)})");
+            }
+            var levers = live.Approval.Levers.Settled;
+            var leversBack = loaded.Approval.Levers.Settled;
+            Expect(levers == null ? leversBack == null : leversBack != null && levers.SequenceEqual(leversBack), "budgets, taxes and fees");
+            var grid = live.Approval.References;
+            var gridBack = loaded.Approval.References;
+            Expect(grid == null ? gridBack == null : gridBack != null && grid.Width == gridBack.Width && grid.Height == gridBack.Height &&
+                grid.Time == gridBack.Time && grid.Values.SequenceEqual(gridBack.Values), "what people are used to per map cell");
             return diffs;
         }
     }

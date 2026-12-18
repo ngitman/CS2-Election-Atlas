@@ -7,6 +7,7 @@ using Colossal;
 using Colossal.IO.AssetDatabase;
 using Colossal.Serialization.Entities;
 using ElectionAtlas.Model;
+using ElectionAtlas.Model.Approval;
 using Game;
 using Game.Assets;
 using Game.City;
@@ -40,8 +41,8 @@ namespace ElectionAtlas.Systems
     {
         internal enum ResultNotice { None, Immediate, Scheduled }
 
-        private const int kIdleInterval = 512;
-        private const int kReadInterval = 16;
+        private const int kReadInterval = 16;      // frames between two steps of a read
+        private const int kIdleInterval = 512;     // frames between two looks at the calendar while nothing is read
         private const int kSliceHouseholds = 1024;  // about 0.8 ms of worker time per slice in a large test city (~330k voters)
         private const float kCensusStart = 0.75f;  // census starts once the month is this far along
 
@@ -58,6 +59,7 @@ namespace ElectionAtlas.Systems
 
         // Format: the save's format version. Districts: its district ids already mapped (v3+), or null to match by name.
         private (Hash128 Source, ElectionLedger Ledger, int Format, DistrictRemap Districts)? m_Restore;
+        private (Hash128 Source, NewerSaveData Data)? m_RestoreNewer;
         private Hash128 m_LoadedSource;
         [KeepOnReload] private bool m_InGame;
         [KeepOnReload] private GovernmentState m_LastGateState;
@@ -67,6 +69,7 @@ namespace ElectionAtlas.Systems
         private int m_ReadMonth;
         private int m_ReadSlices;
         private int m_ReadHouseholds;
+        private int m_IdleUpdates;
 
         // The latest census, waiting for next month's poll/election.
         private GroupTable m_Census;
@@ -78,6 +81,12 @@ namespace ElectionAtlas.Systems
         public bool HasLoadedCity => m_InGame;
         public string CityName => m_InGame ? m_CityConfiguration.cityName : null;
         [KeepOnReload] public string LoadedSaveName { get; private set; }
+
+        /// <summary>
+        /// Election data from a newer Election Atlas in the loaded save, which this build can't read; usually null. While it's
+        /// set, saves write it back unchanged instead of this build's elections, and the panel says so.
+        /// </summary>
+        [KeepOnReload] public NewerSaveData NewerSave { get; private set; }
 
         /// <summary>Bumped whenever something the panel shows changes, so the UI only rebuilds then.</summary>
         [KeepOnReload] public int DataVersion { get; private set; }
@@ -114,10 +123,22 @@ namespace ElectionAtlas.Systems
 
         public bool IsReading => m_Reader != null && m_Reader.InProgress;
         public bool IsCountingElection => IsReading && m_PendingElection;
-        // The HUD clock uses elapsed simulation frames. The lighting clock can include a time-of-day offset.
-        internal uint CityClockTicks => m_Simulation.frameIndex - m_TimeDataQuery.GetSingleton<TimeData>().m_FirstFrame;
+        /// <summary>
+        /// The city clock as the HUD shows it, in ticks from midnight of the city's first day: frames since the city
+        /// began plus the time of day it began at (see <see cref="CityClock"/>).
+        /// </summary>
+        internal uint CityClockTicks
+        {
+            get
+            {
+                var time = m_TimeDataQuery.GetSingleton<TimeData>();
+                return CityClock.Ticks(m_Simulation.frameIndex - time.m_FirstFrame, time.m_StartingHour, time.m_StartingMinutes);
+            }
+        }
 
-        public override int GetUpdateInterval(SystemUpdatePhase phase) => IsReading ? kReadInterval : kIdleInterval;
+        // The game asks this once, when the mod registers the system, so it can't depend on what the system is doing:
+        // OnUpdate skips the updates it doesn't need.
+        public override int GetUpdateInterval(SystemUpdatePhase phase) => kReadInterval;
 
         protected override void OnCreate()
         {
@@ -127,6 +148,7 @@ namespace ElectionAtlas.Systems
             m_Time = World.GetOrCreateSystemManaged<TimeSystem>();
             m_Simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             m_TimeDataQuery = GetEntityQuery(Unity.Entities.ComponentType.ReadOnly<TimeData>());
+            m_HouseholdCounts = World.GetOrCreateSystemManaged<CountHouseholdDataSystem>();
             m_Reader = new VoterReader(this);
             m_PrecinctInput = new PrecinctInputReader(this);
             m_DistrictQuery = EntityManager.CreateEntityQuery(new Unity.Entities.EntityQueryDesc
@@ -141,6 +163,11 @@ namespace ElectionAtlas.Systems
 
         protected override void OnDestroy()
         {
+#if DEV_TOOLS
+            // A hot reload: the next build's reader takes what people are used to from the ledger, which is carried over.
+            // A build that failed to start may not have put them in its reader yet; the ledger still has them.
+            if (m_InGame) Ledger.Approval.References = m_Reader.CopyReferences() ?? Ledger.Approval.References;
+#endif
             m_Reader?.Dispose();
             base.OnDestroy();
         }
@@ -152,6 +179,14 @@ namespace ElectionAtlas.Systems
         public void RestoreFromSave(Context context, ElectionLedger ledger, int format, DistrictRemap districts)
         {
             m_Restore = ledger != null && context.purpose == Purpose.LoadGame ? (context.instigatorGuid, ledger, format, districts) : null;
+            m_RestoreNewer = null;
+        }
+
+        /// <summary>Stage election data from a newer build for the save asset the game is reading; the city itself starts with none.</summary>
+        public void KeepNewerSave(Context context, NewerSaveData data)
+        {
+            m_Restore = null;
+            m_RestoreNewer = data != null && context.purpose == Purpose.LoadGame ? (context.instigatorGuid, data) : null;
         }
 
         /// <summary>Called by ElectionStoreSystem when the game saves.</summary>
@@ -159,6 +194,7 @@ namespace ElectionAtlas.Systems
         {
             CollectPrecinctCounts(kSaveWaitMs);
             Ledger.State = m_CityHall.State;
+            Ledger.Approval.References = m_Reader.CopyReferences();
             return Ledger;
         }
 
@@ -167,11 +203,15 @@ namespace ElectionAtlas.Systems
             base.OnGamePreload(purpose, mode);
             m_InGame = false;
             m_Restore = null;
+            m_RestoreNewer = null;
+            NewerSave = null;
             m_LoadedSource = Hash128.Empty;
             LoadedSaveName = null;
             Ledger = new ElectionLedger();
-            m_Reader.Cancel();
+            m_Reader.LoadReferences(null);
             ClearCensus();
+            ForgetInterim();
+            DevUnemployment = 0f;
             m_PreparedDistrictGeometry = null;
             m_PrecinctCounts.Clear();
             m_Profiles.Clear();
@@ -196,18 +236,23 @@ namespace ElectionAtlas.Systems
             if (m_InGame && mode == GameMode.Game)
             {
                 // No preload came first, so this is a hot reload replaying the load of the city that is already open.
-                Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s)" +
-                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : ""));
+                // The carried fields are written again after this, so a change to one here wouldn't last.
+                m_Reader.LoadReferences(Ledger.Approval.References);
+                Mod.Log.Info($"{GetType().Assembly.GetName().Name} carries on with city '{CityName}': {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s), {Ledger.Approval.Actions.Count} remembered decision(s)" +
+                    (m_PendingPoll || m_PendingElection ? "; a count was under way and starts again" : "") + (m_InterimWanted || m_InterimOnFinish ? "; an early poll is still due" : ""));
                 return;
             }
             m_InGame = mode == GameMode.Game;
             bool loadedSave = m_InGame && purpose == Purpose.LoadGame && m_LoadedSource != Hash128.Empty;
+            if (loadedSave && m_RestoreNewer.HasValue && m_RestoreNewer.Value.Source == m_LoadedSource) NewerSave = m_RestoreNewer.Value.Data;
+            m_RestoreNewer = null;
             var restore = m_Restore;
             m_Restore = null;
             bool restored = loadedSave && restore.HasValue && restore.Value.Source == m_LoadedSource;
             if (restored)
             {
                 Ledger = restore.Value.Ledger;
+                m_Reader.LoadReferences(Ledger.Approval.References);
                 try
                 {
                     LogDistrictRemap(restore.Value.Format, restore.Value.Districts ?? MatchDistrictsByName(Ledger));
@@ -230,6 +275,7 @@ namespace ElectionAtlas.Systems
             DataVersion++;
 
             if (!m_InGame) return;
+            m_Rates.Loaded(m_Simulation.frameIndex, CountedResidents, m_HouseholdCounts.UnemploymentRate, m_HouseholdCounts.HomelessnessRate);
             string world = $"city '{CityName}', loaded save '{LoadedSaveName ?? "none"}' ({m_LoadedSource})";
             if (restored)
                 Mod.Log.Info($"Election data loaded: {Ledger.State}, {Ledger.Archive.Count} election(s), {Ledger.Polls.Count} poll(s), next {ElectionSchedule.Format(Ledger.NextElectionMonth)}; {world}");
@@ -277,7 +323,7 @@ namespace ElectionAtlas.Systems
             var table = new GroupTable(1, new[] { new VoterGroup(0, AgeBand.Adult, 2, 1, JobSector.Office, 10, 50f) });
             var parties = CurrentParties();
             ElectionModel.RunElection(table, parties, null, GoverningRule.PopularVote, TurnoutPreset.UsGeneral, m_Config, 1);
-            ElectionModel.RunPoll(table, parties, null, m_Config);
+            ElectionModel.RunPoll(table, parties, parties[0].Id, m_Config, default, new ApprovalContext());
             Mod.DevLog($"Model warmed up in {sw.ElapsedMilliseconds} ms");
         }
 
@@ -285,6 +331,9 @@ namespace ElectionAtlas.Systems
         {
             if (!m_InGame)
                 return;
+            if (!m_Reader.InProgress && !InterimDue && ++m_IdleUpdates < kIdleInterval / kReadInterval)
+                return;
+            m_IdleUpdates = 0;
 
             int now = NowMonth;
             SyncGate(now);
@@ -300,12 +349,14 @@ namespace ElectionAtlas.Systems
             {
                 if (!m_Reader.AllScheduled)
                 {
+                    if (m_Reader.Approval != null) m_Reader.Approval.Time = NowInMonths;
                     Dependency = m_Reader.ScheduleStep(kSliceHouseholds, Dependency);
+                    NoteInterimSeen();
                     m_ReadSlices++;
                     return;
                 }
 
-                // Every slice and the aggregate were scheduled at least one update ago, so this doesn't wait.
+                if (!m_Reader.IsDone) return; // a worker thread is still adding up
                 var table = m_Reader.Finish(out var districts, out var names);
                 UpdateProfiles(table, districts);
                 var precincts = PreparePrecincts(table, districts);
@@ -313,8 +364,10 @@ namespace ElectionAtlas.Systems
                 {
                     Process(table, districts, names, m_PendingMonth, m_PendingPoll, m_PendingElection, ReadNote("on the spot"), scheduled: true, precincts);
                     m_PendingPoll = m_PendingElection = false;
+                    m_InterimOnFinish = false; // the month's poll has just said it
+                    return;
                 }
-                else
+                if (!m_ReadIsInterim)
                 {
                     m_Census = table;
                     m_CensusDistricts = districts;
@@ -323,6 +376,7 @@ namespace ElectionAtlas.Systems
                     m_CensusPrecincts = precincts;
                     m_CensusDistrictGeometry = precincts != null ? m_PreparedDistrictGeometry : null;
                 }
+                FinishInterim(table, districts);
                 return;
             }
 
@@ -347,6 +401,11 @@ namespace ElectionAtlas.Systems
             // Late in the month: take the census next month's poll will use, in the background.
             if (m_CensusMonth != now && m_CityHall.State != GovernmentState.NoCityHall && MonthProgress >= kCensusStart)
                 BeginRead(now);
+            else if (InterimDue)
+            {
+                m_LastInterim = NowInMonths;
+                BeginRead(now, interim: true);
+            }
         }
 
         /// <summary>
@@ -360,9 +419,12 @@ namespace ElectionAtlas.Systems
                 $"shutdown months this term {Ledger.ShutdownMonths:0}, next election {ElectionSchedule.Format(Ledger.NextElectionMonth)}");
         }
 
-        private void BeginRead(int month)
+        private void BeginRead(int month, bool interim = false)
         {
-            m_Reader.Begin(RecordPrecinctHomes(month));
+            m_Reader.Begin(!interim && RecordPrecinctHomes(month), ApprovalRead(interim));
+            m_ReadIsInterim = interim;
+            m_InterimWanted |= m_InterimOnFinish; // the read that had seen the change never finished
+            m_InterimOnFinish = false;
             m_ReadMonth = month;
             m_ReadSlices = 0;
             m_ReadHouseholds = m_Reader.HouseholdCount;
@@ -375,6 +437,7 @@ namespace ElectionAtlas.Systems
         {
             if (m_Census == null || m_CensusMonth != month - 1)
                 return false;
+            if (MissesBuildings(m_Census)) return false;
             // An election needs the census's precinct plan, made on today's districts. Without one, read again.
             if (election && PrecinctsEnabled && (m_CensusDistricts.Length > 1 || !m_DistrictQuery.IsEmptyIgnoreFilter) &&
                 (m_CensusPrecincts == null || m_CensusDistrictGeometry != DistrictGeometryVersion()))
@@ -467,7 +530,12 @@ namespace ElectionAtlas.Systems
             if (poll)
             {
                 var condition = Ledger.Condition(m_CityHall.CityHallCount > 0, m_CityHall.IsShutDown, m_CityHall.Efficiency);
-                var result = ElectionModel.RunPoll(table, parties, Ledger.GoverningPartyId, cfg, condition);
+                var result = ElectionModel.RunPoll(table, parties, Ledger.GoverningPartyId, cfg, condition, CurrentRecord());
+                m_PollTable = table;
+                m_PollDistricts = districts;
+                Interim = null;
+                Ledger.Approval.Actions.Prune(NowInMonths, m_Config.Approval);
+                if (ApprovalEnabled) Mod.DevLog($"[approval] month's poll: {result.Approval:0.0} ({DescribeTerms(result.Terms)})");
                 LatestPoll = result;
                 LatestPollDistrictNames = names;
                 LatestPollDistricts = districts;
@@ -514,11 +582,11 @@ namespace ElectionAtlas.Systems
             var cfg = ActiveConfig;
             if (keepRates)
             {
-                withRates = ElectionModel.RunElectionWithRates(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside);
+                withRates = ElectionModel.RunElectionWithRates(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside, CurrentRecord());
                 return withRates.Result;
             }
             withRates = null;
-            return ElectionModel.RunElection(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside);
+            return ElectionModel.RunElection(table, parties, Ledger.GoverningPartyId, rule, preset, cfg, seed, condition, outside, CurrentRecord());
         }
 
         /// <summary>The next election as today's voters would decide it, with its group rates; nothing is recorded.</summary>
@@ -533,7 +601,9 @@ namespace ElectionAtlas.Systems
         private void ReadAndProcessNow(int month, bool poll, bool election)
         {
             var sw = Stopwatch.StartNew();
-            var table = m_Reader.ReadAll(out var districts, out var names, recordHomes: election && PrecinctsEnabled && !m_DistrictQuery.IsEmptyIgnoreFilter);
+            var table = m_Reader.ReadAll(out var districts, out var names, recordHomes: election && PrecinctsEnabled && !m_DistrictQuery.IsEmptyIgnoreFilter,
+                approval: ApprovalRead(interim: false));
+            m_InterimWanted = m_InterimOnFinish = false; // this read saw everything
             UpdateProfiles(table, districts);
             var precincts = PreparePrecincts(table, districts);
             Process(table, districts, names, month, poll, election, $"full read {sw.Elapsed.TotalMilliseconds:0.0} ms", scheduled: false, precincts);
@@ -633,6 +703,7 @@ namespace ElectionAtlas.Systems
             m_PendingPoll = m_PendingElection = false;
             var state = m_CityHall.State;
             Ledger = new ElectionLedger { Parties = Ledger.Parties };
+            ForgetInterim();
             PendingResultNotice = ResultNotice.None;
             Ledger.OnGovernmentChanged(GovernmentState.NoCityHall, state == GovernmentState.Active || state == GovernmentState.Suspended ? GovernmentState.AwaitingFounding : state, NowMonth, Cadence);
             if (state != GovernmentState.NoCityHall) m_CityHall.DevSetState(GovernmentState.AwaitingFounding);
@@ -653,6 +724,8 @@ namespace ElectionAtlas.Systems
             ClearCensus();
             m_PendingPoll = m_PendingElection = false;
             Ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+            ForgetInterim();
+            m_Reader.LoadReferences(ledger.Approval.References);
             LatestPoll = latestPoll;
             LatestPollDistrictNames = pollNames;
             LatestPollDistricts = pollDistricts;

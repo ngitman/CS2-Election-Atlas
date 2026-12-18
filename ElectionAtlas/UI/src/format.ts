@@ -8,8 +8,17 @@ export const monthLabel = (index: number | undefined | null): string => {
   return `${MONTHS[month]} ${year}`;
 };
 
-/** An hour of the day as "07:00". */
-export const clock = (hour: number): string => `${hour < 10 ? "0" : ""}${hour}:00`;
+/** Election Day hours on the city clock (ElectionDay.OpeningHour and ClosingHour). */
+export const POLLS_OPEN = 7;
+export const POLLS_CLOSE = 19;
+
+/** A whole hour of the day (0 to 24) as "7 AM", "noon", "7 PM" or "midnight". */
+export const hourOfDay = (hour: number): string => {
+  const h = ((Math.trunc(hour) % 24) + 24) % 24;
+  if (h === 0) return "midnight";
+  if (h === 12) return "noon";
+  return h < 12 ? `${h} AM` : `${h - 12} PM`;
+};
 
 export const pct =(v: number | undefined | null, digits = 1): string =>
   v === undefined || v === null || isNaN(v) ? "-" : `${(v * 100).toFixed(digits)}%`;
@@ -37,6 +46,9 @@ export const inkFor = (hex: string): string => {
 /** Approval on its 0-100 scale as "62%". */
 export const approvalPct = (v: number | undefined | null): string =>
   v === undefined || v === null || isNaN(v) ? "-" : `${Math.round(v)}%`;
+
+/** Points added to or taken from approval, as "+1.5 pts" or "-6.0 pts". */
+export const approvalPoints = (v: number): string => `${v > 0 ? "+" : "-"}${Math.abs(v).toFixed(1)} pts`;
 
 /** A #rrggbb color with an alpha, for tinted backgrounds. */
 export const withAlpha = (hex: string, alpha: number): string => {

@@ -19,7 +19,7 @@ namespace ElectionAtlas.Dev
     {
         /// <summary>The checks, in the order they run.</summary>
         public static readonly string[] AllChecks =
-            { "save", "census", "poll", "election", "replay", "live", "map", "precincts", "bindings" };
+            { "save", "census", "poll", "election", "approval", "replay", "live", "map", "precincts", "bindings" };
 
         private const float kDefaultDelaySeconds = 5f;
 

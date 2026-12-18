@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Model
 {
@@ -66,6 +67,9 @@ namespace ElectionAtlas.Model
 
         /// <summary>Voting intention per party, summing to 1. All zero when the district has no residents.</summary>
         public float[] Intention { get; internal set; }
+
+        /// <summary>The points each cause moves approval by, on average; all 0 without a record (ApprovalContext).</summary>
+        public TermBreakdown Terms { get; internal set; }
     }
 
     public sealed class PollResult
@@ -74,6 +78,10 @@ namespace ElectionAtlas.Model
         public long Respondents { get; internal set; }
         public float Approval { get; internal set; }
         public float[] Intention { get; internal set; }
+
+        /// <summary>The points each cause moves approval by, on average; all 0 without a record (ApprovalContext).</summary>
+        public TermBreakdown Terms { get; internal set; }
+
         public IReadOnlyList<DistrictPoll> Districts { get; internal set; }
     }
 }

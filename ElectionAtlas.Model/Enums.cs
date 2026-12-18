@@ -17,6 +17,14 @@ namespace ElectionAtlas.Model
         Student,
     }
 
+    /// <summary>How strongly approval reacts to what the government does and how the city is doing (a player setting).</summary>
+    public enum ActionSensitivity
+    {
+        Mild,
+        Normal,
+        Strong,
+    }
+
     /// <summary>Who governs after an election.</summary>
     public enum GoverningRule
     {

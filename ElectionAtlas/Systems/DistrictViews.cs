@@ -33,7 +33,8 @@ namespace ElectionAtlas.Systems
     {
         public const int TrendMonths = 12;
 
-        public static List<DistrictView> ForElection(ElectionLedger ledger, ElectionSnapshot election, IReadOnlyDictionary<long, DistrictProfile> profiles)
+        /// <param name="now">How the city feels now (<see cref="ElectionSystem.CurrentPoll"/>).</param>
+        public static List<DistrictView> ForElection(ElectionLedger ledger, ElectionSnapshot election, IReadOnlyDictionary<long, DistrictProfile> profiles, PollRecord now)
         {
             var list = new List<DistrictView>();
             if (election == null) return list;
@@ -42,7 +43,7 @@ namespace ElectionAtlas.Systems
             {
                 if (d.Eligible <= 0) continue;
                 var view = FromSnapshot(d);
-                AddApproval(view, ledger);
+                AddApproval(view, ledger, now);
                 view.Profile = ProfileOf(profiles, view.Id);
                 list.Add(view);
             }
@@ -53,7 +54,7 @@ namespace ElectionAtlas.Systems
 
         /// <summary>The district's result in the latest election that included it, plus its approval. Null if it has neither.</summary>
         public static DistrictView ForDistrict(ElectionLedger ledger, long id, string fallbackName,
-            IReadOnlyDictionary<long, DistrictProfile> profiles, out ElectionSnapshot election)
+            IReadOnlyDictionary<long, DistrictProfile> profiles, PollRecord now, out ElectionSnapshot election)
         {
             election = null;
             DistrictView view = null;
@@ -73,7 +74,7 @@ namespace ElectionAtlas.Systems
             if (view == null)
                 view = new DistrictView { Id = id, Name = fallbackName };
 
-            AddApproval(view, ledger);
+            AddApproval(view, ledger, now);
             view.Profile = ProfileOf(profiles, id);
             return view.HasApproval || election != null ? view : null;
         }
@@ -99,29 +100,25 @@ namespace ElectionAtlas.Systems
             return view;
         }
 
-        private static void AddApproval(DistrictView view, ElectionLedger ledger)
+        private static void AddApproval(DistrictView view, ElectionLedger ledger, PollRecord now)
         {
             var records = ledger.Polls.Records;
             int start = Math.Max(0, records.Count - TrendMonths);
             view.Trend = new float[records.Count - start];
 
-            for (int i = start; i < records.Count; i++)
-            {
-                float value = float.NaN;
-                var r = records[i];
-                if (r.DistrictIds != null && r.DistrictApproval != null)
-                {
-                    int k = Array.IndexOf(r.DistrictIds, view.Id);
-                    if (k >= 0) value = r.DistrictApproval[k];
-                }
+            for (int i = start; i < records.Count; i++) view.Trend[i - start] = ApprovalIn(records[i], view.Id);
 
-                view.Trend[i - start] = value;
-                if (i == records.Count - 1 && !float.IsNaN(value))
-                {
-                    view.HasApproval = true;
-                    view.Approval = value;
-                }
-            }
+            float current = now != null ? ApprovalIn(now, view.Id) : float.NaN;
+            view.HasApproval = !float.IsNaN(current);
+            if (view.HasApproval) view.Approval = current;
+        }
+
+        /// <summary>A district's approval in a poll; NaN where it wasn't polled.</summary>
+        private static float ApprovalIn(PollRecord poll, long district)
+        {
+            if (poll.DistrictIds == null || poll.DistrictApproval == null) return float.NaN;
+            int k = Array.IndexOf(poll.DistrictIds, district);
+            return k >= 0 ? poll.DistrictApproval[k] : float.NaN;
         }
     }
 }

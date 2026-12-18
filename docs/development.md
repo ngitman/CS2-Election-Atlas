@@ -64,6 +64,7 @@ Code in the `Dev/` and `Diagnostics/` folders is compiled only into Debug builds
 | Voter groups | `ElectionAtlas.Model/GroupKey.cs`, `GroupTable.cs`, `VoterGroup.cs` |
 | Lean, vote and turnout | `LeanModel.cs`, `VoteModel.cs`, `TurnoutModel.cs`, `ModelConfig.cs` |
 | Elections and polls | `ElectionModel.cs`, results frozen in `ElectionSnapshot.cs`, kept in `ElectionLedger.cs` |
+| Government actions and approval | `ElectionAtlas.Model/Approval/` (every weight is in `ApprovalWeights.cs`), noticed by `ElectionAtlas/Systems/GovernmentActionSystem.cs` |
 | City Hall and government state | `GovernmentGate.cs`, `GovernmentCondition.cs`, `ElectionAtlas/Systems/CityHallSystem.cs` |
 | Election Day | `ElectionDay.cs`, `ElectionNight.cs`, `ElectionNightPlayback.cs`; UI in `ElectionsUISystem.Replay.cs` |
 | The open city's election state | `ElectionAtlas/Systems/ElectionSystem.cs` |

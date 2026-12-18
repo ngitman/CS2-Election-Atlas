@@ -1,4 +1,5 @@
 using System;
+using ElectionAtlas.Model.Approval;
 
 namespace ElectionAtlas.Model
 {
@@ -28,9 +29,13 @@ namespace ElectionAtlas.Model
         /// <summary>
         /// Save format. 1: ledger, elections, polls. 2: adds an "includes data" flag after the version. 3: adds a
         /// district table after the flag (each live district entity with its id at save time), so ids can be mapped
-        /// to the renumbered entities on load. 4: adds the city's party lineup after the district table.
+        /// to the renumbered entities on load. 4: adds the city's party lineup after the district table. 5: adds each
+        /// election's precincts. 6: adds each poll's causes. 7: adds the government's record (<see cref="Approval"/>) at the
+        /// end; test builds wrote it in another layout as 6. Later formats must keep the v3 start (version, flag, district
+        /// table) and hold no entity references after it, so a build that can't read them can still keep them
+        /// (<see cref="NewerSaveData"/>).
         /// </summary>
-        public const int CurrentVersion = 5;
+        public const int CurrentVersion = 7;
 
         /// <summary>
         /// The city's own party lineup, or null for a city that has none yet (a new city, or a save from before
@@ -46,6 +51,9 @@ namespace ElectionAtlas.Model
         public float ShutdownMonths;
         public ElectionArchive Archive = new ElectionArchive();
         public PollHistory Polls = new PollHistory();
+
+        /// <summary>What voters remember of the government's decisions.</summary>
+        public ApprovalRecord Approval = new ApprovalRecord();
 
         /// <summary>
         /// The city's party lineup. A city without one adopts <paramref name="defaultLineup"/> (the default for new
@@ -127,6 +135,8 @@ namespace ElectionAtlas.Model
         public void RecordElection(ElectionSnapshot snapshot, int now, ElectionCadence cadence)
         {
             Archive.Add(snapshot);
+            // A new government isn't blamed for what the last one did.
+            if (GoverningPartyId != snapshot.GoverningParty?.Id) Approval.Actions.Clear();
             GoverningPartyId = snapshot.GoverningParty?.Id;
             ShutdownMonths = 0f;
             NextElectionMonth = ElectionSchedule.NextAfter(now, cadence);
@@ -178,6 +188,7 @@ namespace ElectionAtlas.Model
             ShutdownMonths = 0f;
             Archive = new ElectionArchive();
             Polls = new PollHistory();
+            Approval = new ApprovalRecord();
         }
     }
 }

@@ -61,7 +61,7 @@ namespace ElectionAtlas.Systems
             string name = m_NameSystem != null ? m_NameSystem.GetRenderedLabelName(e) : $"District {e.Index}";
 
             var ledger = m_Elections.Ledger;
-            m_View = DistrictViews.ForDistrict(ledger, id, name, m_Elections.Profiles, out m_Election);
+            m_View = DistrictViews.ForDistrict(ledger, id, name, m_Elections.Profiles, m_Elections.CurrentPoll, out m_Election);
 
             var governing = System.Array.Find(m_Elections.CurrentParties(), p => p.Id == ledger.GoverningPartyId);
             m_GoverningName = governing?.Name ?? ledger.GoverningPartyId;

@@ -44,6 +44,13 @@ const CityElectionsPanel = () => {
   // Preserve a draft party lineup and leave the idle results table alone while the replay updates.
   const results = useMemo(() => (
     <>
+      {overview?.newerSaveFormat ? (
+        <div className="ea-callout">
+          This save's elections come from a newer version of Election Atlas, so this version can't show them.
+          Saving keeps them as they are, but elections held while you play with this version won't be saved.
+          Update Election Atlas to see them again.
+        </div>
+      ) : null}
       <GovernmentStrip o={overview} />
       <div className="ea-tabs">
         {TABS.map((t) => (
@@ -57,7 +64,7 @@ const CityElectionsPanel = () => {
           <DistrictsTab d={districts} openId={districtId} onOpen={(id) => setDistrictId(id === districtId ? null : id)} />
         ) : null}
         {tab === "history" ? <HistoryTab h={history} shownIndex={districts?.index} onShow={() => setTab("districts")} /> : null}
-        {tab === "polls" ? <PollsTab p={polls} /> : null}
+        {tab === "polls" ? <PollsTab p={polls} poll={overview?.poll ?? null} /> : null}
         <div style={{ display: tab === "parties" ? undefined : "none" }}>
           <PartiesTab governingId={overview?.governing?.id} />
         </div>
